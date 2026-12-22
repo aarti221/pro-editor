@@ -57,6 +57,12 @@ class VideoEditorViewModel(
     private val _activeTracking: MutableStateFlow<TrackingPreset?> = MutableStateFlow(null)
     val activeTracking: Flow<TrackingPreset?> = _activeTracking.asFlow()
 
+    // Speed curve management
+    private val _speedCurves = MutableStateFlow<Map<String, SpeedCurve>>(emptyMap())
+    val speedCurves: Flow<Map<String, SpeedCurve>> = _speedCurves.asFlow()
+    private val _activeSpeedCurve: MutableStateFlow<SpeedCurve?> = MutableStateFlow(null)
+    val activeSpeedCurve: Flow<SpeedCurve?> = _activeSpeedCurve.asFlow()
+
     // Filter management
     private val _filterManager = FilterManager(applicationContext)
     val filterPresets by lazy { _filterManager.defaultCatalog }
@@ -83,6 +89,32 @@ class VideoEditorViewModel(
                 TrackingPreset(name = "Color Track", trackType = TrackType.COLOR, color = 0xFFFF00),
                 TrackingPreset(name = "Face Track", trackType = TrackType.FACE),
                 TrackingPreset(name = "Motion Track", trackType = TrackType.MOTION)
+            )
+            // Initialize with default speed curves
+            _speedCurves.value = mapOf(
+                "default" to SpeedCurve(
+                    name = "Default",
+                    points = listOf(
+                        SpeedPoint(time = 0.0, value = 1.0f),
+                        SpeedPoint(time = 1.0, value = 1.0f)
+                    )
+                ),
+                "slow-mo" to SpeedCurve(
+                    name = "Slow Motion",
+                    points = listOf(
+                        SpeedPoint(time = 0.0, value = 0.5f),
+                        SpeedPoint(time = 0.5, value = 0.5f),
+                        SpeedPoint(time = 1.0, value = 0.5f)
+                    )
+                ),
+                "fast" to SpeedCurve(
+                    name = "Fast Forward",
+                    points = listOf(
+                        SpeedPoint(time = 0.0, value = 2.0f),
+                        SpeedPoint(time = 0.5, value = 2.0f),
+                        SpeedPoint(time = 1.0, value = 2.0f)
+                    )
+                )
             )
         }
     }
@@ -186,7 +218,6 @@ class VideoEditorViewModel(
         outputDir.mkdirs()
         val outputFile = File(outputDir, "chroma_keyed_${clip.id}.mp4")
 
-        // Build FFmpeg chroma key filter
         val colorHex = key.color.toString(16).substring(2).padStart(6, '0')
         val filterString = "chromakey=0x$colorHex:tolerance=${key.tolerance}:softness=${key.softness}${if (key.inversion) ":invert=1" else ""}"
 
@@ -194,7 +225,6 @@ class VideoEditorViewModel(
 
         FFmpegKit.run(command) { returnCode ->
             if (returnCode == 0) {
-                // Chroma key applied successfully
                 var newTracks = mutableListOf(project.tracks)
                 val firstTrack = newTracks[0]
                 val keyedClip = Clip(
@@ -247,10 +277,8 @@ class VideoEditorViewModel(
         outputDir.mkdirs()
         val outputFile = File(outputDir, "tracked_${clip.id}.mp4")
 
-        // Build FFmpeg filter for object tracking/position recording
-        // This stores the track path data; actual overlay rendering is done in preview
         val trackerFilter = when (key.trackType) {
-            TrackType.COLOR -> "color=$${color.toString(16)}:tolerance=${key.tolerance}"
+            TrackType.COLOR -> "color=${key.color.toString(16)}:tolerance=${key.tolerance}"
             TrackType.FACE -> "face=detect"
             TrackType.MOTION -> "select=motion_vectors"
             else -> ""
@@ -260,7 +288,6 @@ class VideoEditorViewModel(
 
         FFmpegKit.run(command) { returnCode ->
             if (returnCode == 0) {
-                // Tracking data applied
                 var newTracks = mutableListOf(project.tracks)
                 val firstTrack = newTracks[0]
                 val trackedClip = Clip(
@@ -293,7 +320,49 @@ class VideoEditorViewModel(
         }
     }
 
-    // Project actions
+    // Speed: Set speed for selected clip
+    fun setSpeed(speed: Float) {
+        viewModelScope.launch {
+            val currentProject = _project.value
+            var newTracks = mutableListOf(currentProject.tracks)
+
+            for (track in newTracks) {
+                for (i in 0 until track.clips.size) {
+                    if (track.clips[i].id == selectedClipId.value) {
+                        track.clips[i] = track.clips[i].copy(speed = speed.coerceIn(0.1f, 16.0f))
+                        break
+                    }
+                }
+            }
+
+            _project.value = currentProject.copy(tracks = newTracks)
+        }
+    }
+
+    // Speed: Edit speed curve
+    fun editSpeedCurve(curveId: String, points: List<SpeedPoint>) {
+        viewModelScope.launch {
+            val currentProject = _project.value
+            var newTracks = mutableListOf(currentProject.tracks)
+
+            for (track in newTracks) {
+                for (i in 0 until track.clips.size) {
+                    if (track.clips[i].id == selectedClipId.value && track.clips[i].speedCurve?.id == curveId) {
+                        track.clips[i].speedCurve = SpeedCurve(
+                            id = curveId,
+                            name = track.clips[i].speedCurve?.name ?: "Speed Curve",
+                            points = points.sortedWith(Comparator { a, b -> a.time.compareTo(b.time) })
+                        )
+                        break
+                    }
+                }
+            }
+
+            _project.value = currentProject.copy(tracks = newTracks)
+        }
+    }
+
+    // Project actions (continued)
     fun addTrack(kind: Track.TrackKind) {
         viewModelScope.launch {
             val currentProject = _project.value
@@ -306,7 +375,7 @@ class VideoEditorViewModel(
     fun removeTrack(index: Int) {
         viewModelScope.launch {
             val currentProject = _project.value
-            val newTracks = mutableListOf(currentProject.tracks)
+            var newTracks = mutableListOf(currentProject.tracks)
             newTracks.removeAt(index)
             _project.value = currentProject.copy(tracks = newTracks)
         }
@@ -467,12 +536,15 @@ class VideoEditorViewModel(
 
             val volumeFilter = firstClip.volume.coerceIn(0f, 2f) * 100
 
-            // Build export command
-            val outputDir = File(applicationContext.externalFilesDir(null))
-            outputDir.mkdirs()
-            val outputFile = File(outputDir, "light-editor-output.mp4")
+            // Apply speed curve to the video using FFmpeg
+            // For speed changes, we use setpts filter with the speed mapping
+            val speedFilter = firstClip.speedCurve?.let { curve ->
+                // Build an fps/fps filter based on the speed curve
+                // This is simplified - real implementation would use a more complex filter
+                "setpts=N/(fr*${curve.points.last().value})"
+            } ?: "setpts"
 
-            val command = "-ss $startTimestamp -i \"$inputFile\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
+            val command = "-ss $startTimestamp -i \"$inputFile\" -vf \"$speedFilter\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${applicationContext.externalFilesDir(null)}/light-editor-output.mp4\""
 
             FFmpegKit.run(command) { returnCode ->
                 if (returnCode == 0) {
@@ -483,7 +555,7 @@ class VideoEditorViewModel(
                     )
                     Toast.makeText(
                         applicationContext,
-                        "Export saved to ${outputFile.absolutePath}",
+                        "Export saved to ${applicationContext.externalFilesDir(null)}/light-editor-output.mp4",
                         Toast.LENGTH_LONG
                     ).show()
                 } else {

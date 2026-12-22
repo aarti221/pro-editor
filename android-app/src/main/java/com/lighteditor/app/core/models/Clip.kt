@@ -17,5 +17,6 @@ data class Clip(
     val isAudioOnly: Boolean = false,
     val keyframes: MutableList<Keyframe> = mutableListOf(),
     val chromaKey: ChromaKeyPreset? = null,
-    val tracking: TrackingPreset? = null
+    val tracking: TrackingPreset? = null,
+    val speedCurve: SpeedCurve? = null
 )

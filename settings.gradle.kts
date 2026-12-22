@@ -1,16 +1,16 @@
-rootProject.name = "pro-editor"
-
-# Multiplatform module
 pluginManagement {
-    repositories.google()
-    mavenCentral()
-}
-
-dependencyResolutionManagement {
-    repositories.setRoot(
+    repositories {
+        google()
         mavenCentral()
-    )
+        gradlePluginPortal()
+    }
 }
-
-include(":multiplatform")
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+rootProject.name = "pro-editor"
 include(":android-app")

@@ -15,7 +15,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -26,6 +25,7 @@ import com.lighteditor.app.R
 import com.lighteditor.app.core.ui.VideoEditorViewModel
 import com.lighteditor.app.di.provideLightEditorComponent
 import dagger.hilt.android.AndroidEntryPoint
+import dagger.hilt.android.lifecycle.lifecycleComponent
 import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
@@ -34,7 +34,7 @@ class MainActivity : ComponentActivity() {
     private val viewModel: VideoEditorViewModel by viewModel()
 
     // Permission handling
-    private val requestPermissionLauncher = registerForActivityResult(
+    private val requestPermissionLauncher = registerForActivityRequest(
         ActivityResultContracts.RequestPermission()
     ) { granted: Boolean ->
         if (!granted) {
@@ -44,6 +44,13 @@ class MainActivity : ComponentActivity() {
                 Toast.LENGTH_LONG
             ).show()
         }
+    }
+
+    // Activity result launcher for video import
+    private val importVideoLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri: android.net.Uri? ->
+        viewModel.onImportResult(uri)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

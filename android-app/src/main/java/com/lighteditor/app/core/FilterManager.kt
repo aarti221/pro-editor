@@ -1,8 +1,8 @@
 package com.lighteditor.app.core
 
 import android.content.Context
-import com.github.arthenica.ffmpegkit.FFmpegKit
-import com.github.arthenica.ffmpegkit.ReturnCode
+import com.arthenica.ffmpegkit.FFmpegKit
+import com.arthenica.ffmpegkit.ReturnCode
 import com.lighteditor.app.core.models.DownloadStatus
 import com.lighteditor.app.core.models.FilterCategory
 import com.lighteditor.app.core.models.FilterDownloadInfo

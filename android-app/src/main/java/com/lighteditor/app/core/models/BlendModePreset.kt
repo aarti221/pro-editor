@@ -7,7 +7,7 @@ data class BlendModePreset(
     val name: String = "Blend Mode",
     val mode: BlendMode = BlendMode.NORMAL,
     val opacity: Float = 1.0f, // 0.0-1.0
-    val tint: Int = 0xFFFFFFFF, // Tint color
+    val tint: Int = 0xFFFFFFFF.toInt(), // Tint color
     val isEnabled: Boolean = true
 )
 

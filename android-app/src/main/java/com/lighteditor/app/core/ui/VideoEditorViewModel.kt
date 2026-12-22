@@ -7,12 +7,13 @@ import android.widget.Toast
 import androidx.activity.result.ActivityResultLauncher
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.github.arthenica.ffmpegkit.FFmpegKit
-import com.github.arthenica.ffmpegkit.ReturnCode
+import com.arthenica.ffmpegkit.FFmpegKit
+import com.arthenica.ffmpegkit.ReturnCode
 import com.lighteditor.app.core.FilterManager
 import com.lighteditor.app.core.models.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.launch
 import java.io.File
 import java.time.Duration
@@ -532,8 +533,8 @@ class VideoEditorViewModel(
         val end = trimmed?.second ?: firstClip.endTime
         val durationSec = (end - start).seconds.coerceAtLeast(0)
 
-        val outputDir = File(applicationContext.getExternalFilesDir(null) ?: applicationContext.filesDir)
-            .apply { mkdirs() }
+        val outputDir = applicationContext.getExternalFilesDir(null) ?: applicationContext.filesDir
+        outputDir.mkdirs()
         val outputFile = File(
             outputDir,
             "light-editor-${settings.outWidth}x${settings.outHeight}-${settings.frameRate.fps}fps.${settings.fileExtension}"
@@ -590,8 +591,8 @@ class VideoEditorViewModel(
     ) {
         val clip = selectedClip() ?: return toast("Select a clip first")
         val input = clip.videoPath ?: return toast("Selected clip has no video file")
-        val outputDir = File(applicationContext.getExternalFilesDir(null) ?: applicationContext.filesDir)
-            .apply { mkdirs() }
+        val outputDir = applicationContext.getExternalFilesDir(null) ?: applicationContext.filesDir
+        outputDir.mkdirs()
         val outputFile = File(outputDir, "${outputSuffix}_${clip.id}.mp4")
         val command = buildCommand(clip.copy(videoPath = input), outputFile)
         runFfmpeg(command) {

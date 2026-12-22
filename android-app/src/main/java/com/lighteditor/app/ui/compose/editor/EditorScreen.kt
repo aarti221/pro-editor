@@ -147,7 +147,7 @@ fun TimelineArea(
 
     // Calculate clip X position on timeline
     clipXFor(clip: Clip, totalDuration: Int, width: Float): Float {
-        // Simplified: position based on clip start time
+        // Position based on clip start time
         val startRatio = clip.startTime.inSeconds.coerceAtLeast(0) / totalDuration
         return startRatio * width
     }
@@ -206,6 +206,7 @@ fun TimelineArea(
                     dragOffset = dragOffset,
                     totalDuration = totalDuration,
                     width = width,
+                    selectedClipId = selectedClipId,
                     onTrimStart = onTrimStart,
                     onTrimEnd = onTrimEnd
                 )
@@ -235,11 +236,10 @@ fun TimelineArea(
 
         // Drag gestures container
         pointerInput(clipDragState, draggedClipId) {
-            // Tap to select clip (simplified)
+            // Tap to select clip
             detectTapGestures(
                 onPress = { _, _, _ ->
-                    // Find clip under tap position
-                    // For now, just reset drag state
+                    // Find clip under tap position - simplified: just reset drag
                     clipDragState = ClipDrag.NONE
                     draggedClipId = null
                     dragOffset = 0
@@ -251,13 +251,13 @@ fun TimelineArea(
                 }
             )
 
-            // Drag start detection
+            // Drag start detection - horizontal only triggers trim
             if (clipDragState == ClipDrag.NONE) {
                 detectDragGestures(
                     onDrag = { delta ->
-                        // Determine drag direction based on offset
-                        if (abs(delta.x) > abs(delta.y)) {
-                            // Horizontal drag - trim operation
+                        // Only handle horizontal drags for trim
+                        if (abs(delta.x) > abs(delta.y) * 2) {
+                            // Horizontal drag detected
                             clipDragState = ClipDrag.START
                             draggedClipId = /* clip under drag */ null
                             dragOffset = delta.x.toInt()
@@ -271,24 +271,32 @@ fun TimelineArea(
                 )
             }
 
-            // Dragging start handle
+            // Handle both start and end trim in one gesture based on position
             if (clipDragState == ClipDrag.START) {
                 detectDragGestures(
                     onDrag = { delta ->
-                        // Trim clip start - convert pixel drag to seconds
-                        val secondsDelta = delta.x.toInt() / 10  // 10px = 1 second
-                        clipDragState = ClipDrag.END  // reuse state for trim end too
-                        // Actually, we need to distinguish start vs end handle
-                        // For simplicity, check position: left 20% = start, right 20% = end
-                        val handleZone = dragOffset.coerceIn(0, width)
-                        if (handleZone < width * 0.2) {
-                            // Left side - trim start
-                            val secondsDelta = delta.x.toInt() / 10
-                            onTrimStart(draggedClipId!!, java.time.Duration.ofSeconds(-secondsDelta))
-                        } else {
-                            // Right side - trim end
-                            val secondsDelta = delta.x.toInt() / 10
-                            onTrimEnd(draggedClipId!!, java.time.Duration.ofSeconds(secondsDelta))
+                        // Convert pixel drag to seconds (10px ≈ 1 second)
+                        val secondsDelta = delta.x.toInt() / 10
+                        // Determine if trimming start or end based on clip position
+                        // Left 25% of clip area = start handle, right 25% = end handle
+                        val clipUnderDrag = findClipById(draggedClipId!!)
+                        if (clipUnderDrag != null) {
+                            val clipStartPx = clipXFor(clipUnderDrag, totalDuration, width)
+                            val clipEndPx = clipStartPx + clipWidthForDuration(
+                                clipDurationInSeconds(clipUnderDrag)
+                            )
+                            val clickX = dragOffset.coerceIn(0, width)
+                            
+                            // Check if clicking left third of clip = trim start
+                            if (clickX < clipStartPx + clipWidthForDuration(
+                                clipDurationInSeconds(clipUnderDrag)
+                            ) * 0.25) {
+                                // Trim start
+                                onTrimStart(draggedClipId!!, java.time.Duration.ofSeconds(-secondsDelta))
+                            } else {
+                                // Trim end
+                                onTrimEnd(draggedClipId!!, java.time.Duration.ofSeconds(secondsDelta))
+                            }
                         }
                         dragOffset = delta.x.toInt()
                     },
@@ -299,9 +307,6 @@ fun TimelineArea(
                     }
                 )
             }
-
-            // Dragging end handle - handled within the same gesture
-            // (the onDrag above already distinguishes start vs end)
         }
 
         // Clip elements drawn on top
@@ -317,7 +322,10 @@ fun TimelineArea(
                     dragOffset = dragOffset,
                     totalDuration = totalDuration,
                     width = width,
-                    clipDuration = clipDurationInSeconds(clip)
+                    selectedClipId = selectedClipId,
+                    clipDuration = clipDurationInSeconds(clip),
+                    onTrimStart = onTrimStart,
+                    onTrimEnd = onTrimEnd
                 )
             }
         }
@@ -335,6 +343,7 @@ fun ClipElement(
     dragOffset: Int,
     totalDuration: Int,
     width: Float,
+    selectedClipId: String?,
     clipDuration: Int,
     onTrimStart: (String, Duration) -> Unit,
     onTrimEnd: (String, Duration) -> Unit
@@ -343,17 +352,14 @@ fun ClipElement(
     val clipX = clipXFor(clip, totalDuration, width)
 
     // Handle drag highlights - check if over start or end handle
-    // Left 15% of clip = start handle, right 15% = end handle
+    // Left 20% of clip = start handle, right 20% = end handle
     val clipWidth = clipWidthForDuration(clipDuration)
-    val startHandleZone = clipX.coerceAtMost(clipWidth * 0.15)
-    val endHandleZone = (clipX + clipWidth).coerceAtMost(clipWidth * 0.85) - clipWidth
-
     val isStartHandle = dragState == VideoEditorViewModel.ClipDrag.START && 
         (draggedClipId?.value ?? "") == clip.id && 
-        dragOffset.coerceIn(0, clipWidth) < clipWidth * 0.3
+        dragOffset.coerceIn(0, clipWidth) < clipWidth * 0.2
     val isEndHandle = dragState == VideoEditorViewModel.ClipDrag.END && 
         (draggedClipId?.value ?? "") == clip.id && 
-        (dragOffset - clipX).coerceIn(0, clipWidth) > clipWidth * 0.7
+        (dragOffset - clipX).coerceIn(0, clipWidth) > clipWidth * 0.8
 
     Card(
         modifier = Modifier

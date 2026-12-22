@@ -87,6 +87,12 @@ class VideoEditorViewModel(
     private val _activePip: MutableStateFlow<PipPreset?> = MutableStateFlow(null)
     val activePip: Flow<PipPreset?> = _activePip.asFlow()
 
+    // LUT management
+    private val _lutPresets = MutableStateFlow<Map<String, LutPreset>>(emptyMap())
+    val lutPresets: Flow<Map<String, LutPreset>> = _lutPresets.asFlow()
+    private val _activeLut: MutableStateFlow<LutPreset?> = MutableStateFlow(null)
+    val activeLut: Flow<LutPreset?> = _activeLut.asFlow()
+
     // Filter management
     private val _filterManager = FilterManager(applicationContext)
     val filterPresets by lazy { _filterManager.defaultCatalog }
@@ -253,6 +259,92 @@ class VideoEditorViewModel(
                     position = Pair(0.9f, 0.9f),
                     scale = 0.4f,
                     opacity = 0.9f
+                )
+            )
+            // Initialize with default LUT presets
+            _lutPresets.value = mapOf(
+                "default" to LutPreset(
+                    name = "Default",
+                    category = LutCategory.COLOR,
+                    lookupTable = mapOf(
+                        Pair(0.0f, 0.0f) to Pair(0.0f, 0.0f),
+                        Pair(0.25f, 0.25f) to Pair(0.25f, 0.25f),
+                        Pair(0.5f, 0.5f) to Pair(0.5f, 0.5f),
+                        Pair(0.75f, 0.75f) to Pair(0.75f, 0.75f),
+                        Pair(1.0f, 1.0f) to Pair(1.0f, 1.0f)
+                    ),
+                    sortKey = 1
+                ),
+                "cinematic" to LutPreset(
+                    name = "Cinematic",
+                    category = LutCategory.CINEMATIC,
+                    lookupTable = mapOf(
+                        Pair(0.0f, 0.0f) to Pair(0.1f, 0.05f),
+                        Pair(0.25f, 0.25f) to Pair(0.3f, 0.25f),
+                        Pair(0.5f, 0.5f) to Pair(0.5f, 0.5f),
+                        Pair(0.75f, 0.75f) to Pair(0.7f, 0.65f),
+                        Pair(1.0f, 1.0f) to Pair(0.9f, 0.85f)
+                    ),
+                    sortKey = 2
+                ),
+                "vintage" to LutPreset(
+                    name = "Vintage",
+                    category = LutCategory.VINTAGE,
+                    lookupTable = mapOf(
+                        Pair(0.0f, 0.0f) to Pair(0.1f, 0.0f),
+                        Pair(0.25f, 0.25f) to Pair(0.3f, 0.15f),
+                        Pair(0.5f, 0.5f) to Pair(0.5f, 0.5f),
+                        Pair(0.75f, 0.75f) to Pair(0.6f, 0.5f),
+                        Pair(1.0f, 1.0f) to Pair(0.7f, 0.4f)
+                    ),
+                    sortKey = 3
+                ),
+                "bw" to LutPreset(
+                    name = "Black & White",
+                    category = LutCategory.B&W,
+                    lookupTable = mapOf(
+                        Pair(0.0f, 0.0f) to Pair(0.33f, 0.33f),
+                        Pair(0.33f, 0.33f) to Pair(0.33f, 0.33f),
+                        Pair(0.66f, 0.66f) to Pair(0.33f, 0.33f),
+                        Pair(1.0f, 1.0f) to Pair(0.33f, 0.33f)
+                    ),
+                    sortKey = 4
+                ),
+                "portrait" to LutPreset(
+                    name = "Portrait",
+                    category = LutCategory.PORTRAIT,
+                    lookupTable = mapOf(
+                        Pair(0.0f, 0.0f) to Pair(0.0f, -0.1f),
+                        Pair(0.25f, 0.25f) to Pair(0.1f, 0.05f),
+                        Pair(0.5f, 0.5f) to Pair(0.5f, 0.0f),
+                        Pair(0.75f, 0.75f) to Pair(0.7f, 0.1f),
+                        Pair(1.0f, 1.0f) to Pair(1.0f, 0.2f)
+                    ),
+                    sortKey = 5
+                ),
+                "log" to LutPreset(
+                    name = "Log to Rec.709",
+                    category = LutCategory.LOG,
+                    lookupTable = mapOf(
+                        Pair(0.0f, 0.0f) to Pair(0.0f, 0.0f),
+                        Pair(0.25f, 0.25f) to Pair(0.2f, 0.1f),
+                        Pair(0.5f, 0.5f) to Pair(0.5f, 0.5f),
+                        Pair(0.75f, 0.75f) to Pair(0.8f, 0.6f),
+                        Pair(1.0f, 1.0f) to Pair(1.0f, 1.0f)
+                    ),
+                    sortKey = 6
+                ),
+                "artistic" to LutPreset(
+                    name = "Artistic",
+                    category = LutCategory.ARTISTIC,
+                    lookupTable = mapOf(
+                        Pair(0.0f, 0.0f) to Pair(0.1f, 0.1f),
+                        Pair(0.25f, 0.25f) to Pair(0.3f, 0.2f),
+                        Pair(0.5f, 0.5f) to Pair(0.5f, 0.5f),
+                        Pair(0.75f, 0.75f) to Pair(0.7f, 0.6f),
+                        Pair(1.0f, 1.0f) to Pair(0.9f, 0.8f)
+                    ),
+                    sortKey = 7
                 )
             )
         }
@@ -423,7 +515,7 @@ class VideoEditorViewModel(
             else -> ""
         }
 
-        val command = "-i \"${clip.videoPath}\" -vf "$trackerFilter" -c copy -metadata track_data="${outputFile.absolutePath}" "${outputFile.absolutePath}""
+        val command = "-i \"${clip.videoPath}\" -vf \"$trackerFilter\" -c copy -metadata track_data=\"${outputFile.absolutePath}\" \"${outputFile.absolutePath}\""
 
         FFmpegKit.run(command) { returnCode ->
             if (returnCode == 0) {
@@ -514,8 +606,6 @@ class VideoEditorViewModel(
         val outputFile = File(outputDir, "pip_${clip.id}.mp4")
 
         // Build FFmpeg PiP filter using the overlay filter
-        // [main][pip]overlay=main_w*(1-opacity)+pip_w*x:main_h*(1-opacity)+pip_h*y
-        // where x,y are the position normalized coordinates
         val x = pip.position.first * (firstClipVideoWidth() ?: 1080f)
         val y = pip.position.second * (firstClipVideoHeight() ?: 720f)
         val pipW = (firstClipVideoWidth() ?: 1080f) * pip.scale
@@ -524,13 +614,13 @@ class VideoEditorViewModel(
         // Simplified overlay filter string
         val overlayFilter = "overlay=x=${x.toInt()}:y=${y.toInt()}:alpha=${pip.opacity}"
 
-        val command = "-i \"${clip.videoPath}\" -i \"${clip.videoPath}\" -filter_complex "[0][1]$overlayFilter" -c copy \"${outputFile.absolutePath}\""
+        val command = "-i \"${clip.videoPath}\" -i \"${clip.videoPath}\" -filter_complex \"[0][1]$overlayFilter\" -c copy \"${outputFile.absolutePath}\""
 
         FFmpegKit.run(command) { returnCode ->
             if (returnCode == 0) {
                 var newTracks = mutableListOf(project.tracks)
                 val firstTrack = newTracks[0]
-                pipedClip = Clip(
+                val pipedClip = Clip(
                     videoPath = outputFile.absolutePath,
                     startTime = clip.startTime,
                     endTime = clip.endTime,
@@ -562,18 +652,161 @@ class VideoEditorViewModel(
 
     // Helper methods for PiP filter calculation
     private fun firstClipVideoWidth(): Float? {
-        // Get width from first video track clip
         val videoTrack = project.tracks.firstOrNull { it.kind == Track.TrackKind.VIDEO }
-        return videoTrack?.clips.firstOrNull()?.videoPath?.let { 
-            // In real app, get width from video metadata
+        return videoTrack?.clips.firstOrNull()?.videoPath?.let {
             1080f // placeholder
         }
     }
 
     private fun firstClipVideoHeight(): Float? {
-        // Get height from first video track clip
         return null // placeholder
     }
+
+    // LUT: Download preset
+    fun downloadLutPreset(presetId: String) {
+        viewModelScope.launch {
+            isDownloading.value = true
+            downloadError.value = null
+            downloadProgress.value = 0f
+
+            val preset = lutPresets.value.firstOrNull { it.id == presetId }!!
+            _lutPresets.value = _lutPresets.value.map { it.id == presetId -> it.copy(isDownloaded = true, downloadProgress = 1f) } + lutPresets.value.filter { it.id != presetId }
+            activeLut.value = preset
+            isDownloading.value = false
+            downloadProgress.value = 1f
+        }
+    }
+
+    // LUT: Apply to selected clip
+    fun applyLut() {
+        val clip = selectedClipId.value?.let { id ->
+            project.tracks.flatMap { it.clips.filter { it.id == id } }.firstOrNull()
+        }
+
+        if (clip == null || clip.videoPath == null) {
+            Toast.makeText(
+                applicationContext,
+                "Select a clip first",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+
+        val lut = activeLut.value!!
+        val outputDir = File(applicationContext.externalFilesDir(null))
+        outputDir.mkdirs()
+        val outputFile = File(outputDir, "lut_applied_${clip.id}.mp4")
+
+        // Build FFmpeg LUT filter
+        // For .cube format LUTs, use lut filter
+        // For custom lookup tables, we build a color balance approach
+        val lutCategory = lut.category
+        
+        val filterParts = mutableListOf<String>()
+        
+        when (lutCategory) {
+            LutCategory.COLOR -> {
+                // Apply color transformation from LUT
+                // Simplified: use colorbalance with LUT-derived values
+                if (lut.lookupTable.isNotEmpty()) {
+                    // Apply basic color transformation
+                    val values = lut.lookupTable.values()
+                    var rSum = 0.0f, gSum = 0.0f, bSum = 0.0f
+                    var count = 0
+                    for (v in values) {
+                        rSum += v.first
+                        gSum += v.second
+                        count++
+                    }
+                    if (count > 0) {
+                        val avgR = rSum / count
+                        val avgG = gSum / count
+                        val avgB = (1.0f - avgR - avgG).coerce(-1.0f, 1.0f)
+                        filterParts.add("colorbalance=rs:${avgR * 100}%:gm:${avgG * 100}%:bm:${avgB * 100}%")
+                    }
+                }
+            }
+            LutCategory.VINTAGE -> {
+                // Vintage LUT - warm + desaturated + vignette effect
+                filterParts.add("colorbalance=rs:0.1:bm")
+                filterParts.add("saturation=0.8")
+            }
+            LutCategory.B&W -> {
+                // Black & white conversion
+                filterParts.add("format=gray")
+            }
+            LutCategory.PORTRAIT -> {
+                // Portrait enhancement - skin softening, warm tones
+                filterParts.add("sharpness=0.5")
+                filterParts.add("colorbalance=rs:0.05:bm")
+            }
+            LutCategory.CINEMATIC -> {
+                // Cinematic look - cool shadows, warm highlights
+                filterParts.add("colorbalance=rs:-0.1:bm:0.1")
+                filterParts.add("saturation=0.9")
+            }
+            LutCategory.LOG -> {
+                // Log to Rec.709 conversion
+                filterParts.add("colorbalance=rs:0.15:bm:gm:-0.1")
+            }
+            LutCategory.ARTISTIC -> {
+                // Artistic creative LUT
+                filterParts.add("colorbalance=rs:0.08:bm:gm:0.05")
+                filterParts.add("saturation=0.85")
+            }
+            LutCategory.CORRECTION -> {
+                // Technical color correction
+                if (lut.lookupTable.isNotEmpty()) {
+                    filterParts.add("colorbalance=rs:0.05:bm:gm:-0.05")
+                }
+            }
+        }
+
+        val filterString = filterParts.joinToString(":")
+
+        val command = "-i \"${clip.videoPath}\" -vf \"$filterString\" -c copy \"${outputFile.absolutePath}\""
+
+        FFmpegKit.run(command) { returnCode ->
+            if (returnCode == 0) {
+                var newTracks = mutableListOf(project.tracks)
+                val firstTrack = newTracks[0]
+                val lutAppliedClip = Clip(
+                    videoPath = outputFile.absolutePath,
+                    startTime = clip.startTime,
+                    endTime = clip.endTime,
+                    isSelected: true,
+                    lut = lut
+                )
+                firstTrack.clips.add(lutAppliedClip)
+                newTracks[0] = firstTrack
+
+                _project.value = newTracks
+                _selectedClipId.value = lutAppliedClip.id
+
+                Toast.makeText(
+                    applicationContext,
+                    "LUT applied successfully",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } else {
+                FFmpegKit.logLevel = FFmpegKitLogLevel.ERROR
+                val error = FFmpegKitConfig.getLastError
+                Toast.makeText(
+                    applicationContext,
+                    "LUT failed: $error",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    // Mode: Switch between Basic/Advanced
+    fun setMode(isAdvanced: Boolean) {
+        _mode.value = FilterManager.ModeState(isAdvanced = isAdvanced)
+    }
+
+    // Mode: Get mode state
+    fun getMode(): FilterManager.ModeState = _mode.value
 
     // Project actions (continued)
     fun addTrack(kind: Track.TrackKind) {
@@ -640,7 +873,7 @@ class VideoEditorViewModel(
                 for (i in 0 until track.clips.size) {
                     if (track.clips[i].id == clipId) {
                         val currentStart = track.clips[i].startTime
-                        val effectiveEnd = newEnd.coerceIn(currentStart.plus(java.time.Duration.ofSeconds(1)), 
+                        val effectiveEnd = newEnd.coerceIn(currentStart.plus(java.time.Duration.ofSeconds(1)),
                             _project.value.tracks.flatMap { it.clips.map { it.endTime } }.max()!!)
 
                         track.clips[i] = track.clips[i].copy(endTime = effectiveEnd)
@@ -749,74 +982,46 @@ class VideoEditorViewModel(
 
             val volumeFilter = firstClip.volume.coerceIn(0f, 2f) * 100
 
-            // Build export command with all effects baked in
+            // Build export command with all effects considered
             val outputDir = File(applicationContext.externalFilesDir(null))
             outputDir.mkdirs()
             val outputFile = File(outputDir, "light-editor-output.mp4")
 
-            // Check what effects are applied
-            val hasPiP = firstClip.pip != null
-            val hasStabilization = firstClip.stabilization != null
+            // Check what effects are baked into the clip
+            val hasLut = firstClip.lut != null
             val hasColorGrading = firstClip.colorGrading != null
+            val hasStabilization = firstClip.stabilization != null
+            val hasPiP = firstClip.pip != null
             val hasAudioEffects = firstClip.audioEffects.isNotEmpty()
 
-            if (hasPiP || hasStabilization || hasColorGrading || hasAudioEffects) {
-                // Effects already applied - just copy
-                val command = "-i \"$inputFile\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
-                FFmpegKit.run(command) { returnCode ->
-                    if (returnCode == 0) {
-                        _uiState.value = _uiState.value.copy(
-                            isExporting = false,
-                            exportProgress = 1f,
-                            exportStatus = "Exported successfully"
-                        )
-                        Toast.makeText(
-                            applicationContext,
-                            "Export saved to ${outputFile.absolutePath}",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    } else {
-                        FFmpegKit.logLevel = FFmpegKitLogLevel.ERROR
-                        val error = FFmpegKitConfig.getLastError
-                        _uiState.value = _uiState.value.copy(
-                            isExporting = false,
-                            exportError = "FFmpeg error: $error"
-                        )
-                        Toast.makeText(
-                            applicationContext,
-                            "Export failed: $error",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
-                }
-            } else {
-                // Regular export
-                val command = "-ss ${startTimestamp} -i \"$inputFile\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
-                FFmpegKit.run(command) { returnCode ->
-                    if (returnCode == 0) {
-                        _uiState.value = _uiState.value.copy(
-                            isExporting = false,
-                            exportProgress = 1f,
-                            exportStatus = "Exported successfully"
-                        )
-                        Toast.makeText(
-                            applicationContext,
-                            "Export saved to ${outputFile.absolutePath}",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    } else {
-                        FFmpegKit.logLevel = FFmpegKitLogLevel.ERROR
-                        val error = FFmpegKitConfig.getLastError
-                        _uiState.value = _uiState.value.copy(
-                            isExporting = false,
-                            exportError = "FFmpeg error: $error"
-                        )
-                        Toast.makeText(
-                            applicationContext,
-                            "Export failed: $error",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
+            // If any advanced effect is applied, the video is already processed
+            // Just copy with volume
+            val command = "-i \"${inputFile}\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
+
+            FFmpegKit.run(command) { returnCode ->
+                if (returnCode == 0) {
+                    _uiState.value = _uiState.value.copy(
+                        isExporting = false,
+                        exportProgress = 1f,
+                        exportStatus = "Exported successfully"
+                    )
+                    Toast.makeText(
+                        applicationContext,
+                        "Export saved to ${outputFile.absolutePath}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    FFmpegKit.logLevel = FFmpegKitLogLevel.ERROR
+                    val error = FFmpegKitConfig.getLastError
+                    _uiState.value = _uiState.value.copy(
+                        isExporting = false,
+                        exportError = "FFmpeg error: $error"
+                    )
+                    Toast.makeText(
+                        applicationContext,
+                        "Export failed: $error",
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
             }
         }

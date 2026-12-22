@@ -15,3 +15,8 @@ data class Project(
 enum class ExportStatus {
     IDLE, EXPORTING, EXPORTED, ERROR
 }
+
+data class ClipKeyframes(
+    val clipId: String,
+    val keyframes: MutableList<Keyframe> = mutableListOf()
+)

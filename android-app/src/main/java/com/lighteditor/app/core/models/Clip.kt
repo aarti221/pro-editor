@@ -1,6 +1,7 @@
 package com.lighteditor.app.core.models
 
 import java.time.Duration
+import java.util.*
 
 data class Clip(
     val id: String = java.util.UUID.randomUUID().toString(),
@@ -12,6 +13,7 @@ data class Clip(
     var isTrimming: Boolean = false,
     var speed: Float = 1.0f,
     var isReversed: Boolean = false,
-    var volume: Float = 1.0f,  // Added: audio volume control
-    val isAudioOnly: Boolean = false  // Added: flag for audio-only clips
+    var volume: Float = 1.0f,
+    val isAudioOnly: Boolean = false,
+    val keyframes: MutableList<Keyframe> = mutableListOf()
 )

@@ -44,6 +44,8 @@ class VideoEditorViewModel(
     val audioMixLevel: Flow<Float> = _audioMixLevel.asFlow()
     private val _backgroundAudioPath = MutableStateFlow<String?>(null)
     val backgroundAudioPath: Flow<String?> = _backgroundAudioPath.asFlow()
+    private val _backgroundClipId: MutableStateFlow<String?>(null)
+    val backgroundClipId: Flow<String?> = _backgroundClipId.asFlow()
 
     init {
         viewModelScope.launch {
@@ -120,6 +122,58 @@ class VideoEditorViewModel(
         }
     }
 
+    // Import background audio
+    fun importBackgroundAudio() {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isImporting = true)
+            val intent = android.content.Intent(Intent.ACTION_OPEN_DOCUMENT)
+            intent.addCategory(Intent.CATEGORY_OPENABLE)
+            intent.setType("audio/*")
+            importVideoLauncher.launch(intent)
+        }
+    }
+
+    fun onImportResult(uri: Uri?) {
+        viewModelScope.launch {
+            _importedUri.value = uri
+            _uiState.value = _uiState.value.copy(isImporting = false)
+            if (uri != null) {
+                // Store as background audio path
+                _backgroundAudioPath.value = uri.toString()
+                Toast.makeText(
+                    applicationContext!!,
+                    "Background audio imported",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } else {
+                Toast.makeText(
+                    applicationContext!!,
+                    "Audio import cancelled",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    // Add clip to first track (create track if needed)
+    fun addClipToFirstTrack(clip: Clip) {
+        viewModelScope.launch {
+            val currentProject = _project.value
+            var newTracks = mutableListOf(currentProject.tracks)
+
+            if (newTracks.isEmpty()) {
+                newTracks.add(Track(kind = Track.TrackKind.VIDEO))
+            }
+
+            val firstTrack = newTracks[0]
+            firstTrack.clips.add(clip)
+            newTracks[0] = firstTrack
+
+            _project.value = currentProject.copy(tracks = newTracks)
+        }
+    }
+
+    // Add track
     fun addTrack(kind: Track.TrackKind) {
         viewModelScope.launch {
             val currentProject = _project.value
@@ -129,6 +183,7 @@ class VideoEditorViewModel(
         }
     }
 
+    // Remove track
     fun removeTrack(index: Int) {
         viewModelScope.launch {
             val currentProject = _project.value
@@ -138,6 +193,7 @@ class VideoEditorViewModel(
         }
     }
 
+    // Select clip
     fun selectClip(trackIndex: Int, clipIndex: Int) {
         viewModelScope.launch {
             _selectedClipId.value = currentProject.value.tracks[trackIndex].clips[clipIndex].id
@@ -148,6 +204,7 @@ class VideoEditorViewModel(
         }
     }
 
+    // Deselect clip
     fun deselectClip() {
         _selectedClipId.value = null
     }
@@ -219,7 +276,7 @@ class VideoEditorViewModel(
         }
     }
 
-    // Audio: set background music volume
+    // Audio: set background audio volume
     fun setBackgroundAudioVolume(volume: Float) {
         _audioMixLevel.value = volume.coerceIn(0f, 2f)
     }
@@ -227,6 +284,11 @@ class VideoEditorViewModel(
     // Audio: set background audio file path
     fun setBackgroundAudioPath(path: String?) {
         _backgroundAudioPath.value = path
+    }
+
+    // Audio: set background clip ID
+    fun setBackgroundClipId(id: String?) {
+        _backgroundClipId.value = id
     }
 
     // Export project using FFmpegKit
@@ -254,6 +316,8 @@ class VideoEditorViewModel(
             }
 
             val firstClip = videoTrack.clips[0]
+
+            // Input file
             val inputFile = firstClip.videoPath
             if (inputFile == null || inputFile.isEmpty()) {
                 _uiState.value = _uiState.value.copy(
@@ -267,6 +331,9 @@ class VideoEditorViewModel(
                 ).show()
                 return
             }
+
+            // Background audio file (if any)
+            val audioFile = _backgroundAudioPath.value
 
             // Output file path
             val outputDir = java.io.File(applicationContext!!.externalFilesDir(null))
@@ -283,10 +350,18 @@ class VideoEditorViewModel(
             // Calculate trimmed duration
             val duration = calculateDuration(startTime, endTime)
 
-            // FFmpeg command: trim the video with audio
-            // -ss start -i input -t duration -c copy -vol volume output
+            // Build FFmpeg command with optional audio mixing
+            // -ss start -i video -t duration -c copy -vol volume output
+            // If background audio: -i audio -filter_complex "[0:a][1:a]amix=inputs=2:duration=longest"
             val volumeFilter = firstClip.volume.coerceIn(0f, 2f) * 100  // FFmpeg volume is 0-10000, default 10000
-            val command = "-ss $startTimestamp -i \"$inputFile\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
+
+            val command = if (audioFile != null && !audioFile.isEmpty()) {
+                // Mixed audio: video with background music
+                "-ss $startTimestamp -i \"$inputFile\" -i \"$audioFile\" -t $duration -c copy -filter_complex \"[0:a][1:a]amix=inputs=2:duration=longest:gain0=1:gain1=1\" -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
+            } else {
+                // Video only
+                "-ss $startTimestamp -i \"$inputFile\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
+            }
 
             FFmpegKit.run(command) { returnCode ->
                 if (returnCode == 0) {

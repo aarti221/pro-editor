@@ -81,6 +81,12 @@ class VideoEditorViewModel(
     private val _activeStabilization: MutableStateFlow<StabilizationPreset?> = MutableStateFlow(null)
     val activeStabilization: Flow<StabilizationPreset?> = _activeStabilization.asFlow()
 
+    // Picture-in-Picture management
+    private val _pipPresets = MutableStateFlow<Map<String, PipPreset>>(emptyMap())
+    val pipPresets: Flow<Map<String, PipPreset>> = _pipPresets.asFlow()
+    private val _activePip: MutableStateFlow<PipPreset?> = MutableStateFlow(null)
+    val activePip: Flow<PipPreset?> = _activePip.asFlow()
+
     // Filter management
     private val _filterManager = FilterManager(applicationContext)
     val filterPresets by lazy { _filterManager.defaultCatalog }
@@ -227,6 +233,27 @@ class VideoEditorViewModel(
                 StabilizationPreset(name = "Smooth Camera", stabilizationType = StabilizationType.SMOOTH_CAMERA, smoothness = 50.0f),
                 StabilizationPreset(name = "Floor Footage", stabilizationType = StabilizationType.FLOOR, smoothness = 30.0f),
                 StabilizationPreset(name = "Object Stabilization", stabilizationType = StabilizationType.OBJECT, smoothness = 70.0f)
+            )
+            // Initialize with default PiP presets
+            _pipPresets.value = mapOf(
+                "picture-in-picture" to PipPreset(
+                    name = "Picture-in-Picture",
+                    position = Pair(0.7f, 0.7f),
+                    scale = 0.5f,
+                    opacity = 1.0f
+                ),
+                "corner-tl" to PipPreset(
+                    name = "Top-Left Corner",
+                    position = Pair(0.1f, 0.1f),
+                    scale = 0.4f,
+                    opacity = 0.9f
+                ),
+                "corner-br" to PipPreset(
+                    name = "Bottom-Right Corner",
+                    position = Pair(0.9f, 0.9f),
+                    scale = 0.4f,
+                    opacity = 0.9f
+                )
             )
         }
     }
@@ -432,8 +459,9 @@ class VideoEditorViewModel(
         }
     }
 
-    // Stabilization: Apply stabilization to selected clip
-    fun applyStabilization() {
+    // Audio Effects: Apply effect to clip
+    fun applyAudioEffect(effectId: String) {
+        val effect = _audioEffects.value[effectId]!!
         val clip = selectedClipId.value?.let { id ->
             project.tracks.flatMap { it.clips.filter { it.id == id } }.firstOrNull()
         }
@@ -447,43 +475,77 @@ class VideoEditorViewModel(
             return
         }
 
-        val key = activeStabilization.value!!
-        val outputDir = File(applicationContext.externalFilesDir(null))
-        outputDir.mkdirs()
-        val outputFile = File(outputDir, "stabilized_${clip.id}.mp4")
+        // Add effect to clip's audio effects list
+        var newTracks = mutableListOf(project.tracks)
+        val firstTrack = newTracks[0]
+        var updatedEffects = mutableListOf(clip.audioEffects)
+        updatedEffects.add(effect)
+        firstTrack.clips = firstTrack.clips.map { it.copy(audioEffects = updatedEffects) }
+        newTracks[0] = firstTrack
 
-        // Build FFmpeg stabilization filter
-        // This uses the vidstab filter for video stabilization
-        val stabilizationFilter = when (key.stabilizationType) {
-            StabilizationType.SMOOTH_CAMERA -> "vidstab=smoothing=${key.smoothness}:crop=${key.crop}:autoScale=${key.autoScale}"
-            StabilizationType.FLOOR -> "vidstab=smoothing=${key.smoothness}:crop=${key.crop}:autoScale=${key.autoScale}:relative=1"
-            StabilizationType.OBJECT -> "vidstab=detect=rollingshutter:smoothing=${key.smoothness}:crop=${key.crop}:autoScale=${key.autoScale}"
-            StabilizationType.RELATIVE -> "vidstab=smoothing=${key.smoothness}:crop=${key.crop}:autoScale=${key.autoScale}:relative=1"
-            else -> ""
+        _project.value = newTracks
+        _selectedClipId.value = clip.id
+
+        Toast.makeText(
+            applicationContext,
+            "Audio effect applied successfully",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    // Picture-in-Picture: Apply PiP to selected clip
+    fun applyPiP() {
+        val clip = selectedClipId.value?.let { id ->
+            project.tracks.flatMap { it.clips.filter { it.id == id } }.firstOrNull()
         }
 
-        val command = "-i \"${clip.videoPath}\" -vf "$stabilizationFilter" -c copy \"${outputFile.absolutePath}\""
+        if (clip == null || clip.videoPath == null) {
+            Toast.makeText(
+                applicationContext,
+                "Select a clip first",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+
+        val pip = activePip.value!!
+        val outputDir = File(applicationContext.externalFilesDir(null))
+        outputDir.mkdirs()
+        val outputFile = File(outputDir, "pip_${clip.id}.mp4")
+
+        // Build FFmpeg PiP filter using the overlay filter
+        // [main][pip]overlay=main_w*(1-opacity)+pip_w*x:main_h*(1-opacity)+pip_h*y
+        // where x,y are the position normalized coordinates
+        val x = pip.position.first * (firstClipVideoWidth() ?: 1080f)
+        val y = pip.position.second * (firstClipVideoHeight() ?: 720f)
+        val pipW = (firstClipVideoWidth() ?: 1080f) * pip.scale
+        val pipH = (firstClipVideoHeight() ?: 720f) * pip.scale
+
+        // Simplified overlay filter string
+        val overlayFilter = "overlay=x=${x.toInt()}:y=${y.toInt()}:alpha=${pip.opacity}"
+
+        val command = "-i \"${clip.videoPath}\" -i \"${clip.videoPath}\" -filter_complex "[0][1]$overlayFilter" -c copy \"${outputFile.absolutePath}\""
 
         FFmpegKit.run(command) { returnCode ->
             if (returnCode == 0) {
                 var newTracks = mutableListOf(project.tracks)
                 val firstTrack = newTracks[0]
-                val stabilizedClip = Clip(
+                pipedClip = Clip(
                     videoPath = outputFile.absolutePath,
                     startTime = clip.startTime,
                     endTime = clip.endTime,
                     isSelected: true,
-                    stabilization = key
+                    pip = pip
                 )
-                firstTrack.clips.add(stabilizedClip)
+                firstTrack.clips.add(pipedClip)
                 newTracks[0] = firstTrack
 
                 _project.value = newTracks
-                _selectedClipId.value = stabilizedClip.id
+                _selectedClipId.value = pipedClip.id
 
                 Toast.makeText(
                     applicationContext,
-                    "Video stabilization applied successfully",
+                    "PiP applied successfully",
                     Toast.LENGTH_SHORT
                 ).show()
             } else {
@@ -491,11 +553,26 @@ class VideoEditorViewModel(
                 val error = FFmpegKitConfig.getLastError
                 Toast.makeText(
                     applicationContext,
-                    "Video stabilization failed: $error",
+                    "PiP failed: $error",
                     Toast.LENGTH_SHORT
                 ).show()
             }
         }
+    }
+
+    // Helper methods for PiP filter calculation
+    private fun firstClipVideoWidth(): Float? {
+        // Get width from first video track clip
+        val videoTrack = project.tracks.firstOrNull { it.kind == Track.TrackKind.VIDEO }
+        return videoTrack?.clips.firstOrNull()?.videoPath?.let { 
+            // In real app, get width from video metadata
+            1080f // placeholder
+        }
+    }
+
+    private fun firstClipVideoHeight(): Float? {
+        // Get height from first video track clip
+        return null // placeholder
     }
 
     // Project actions (continued)
@@ -672,44 +749,74 @@ class VideoEditorViewModel(
 
             val volumeFilter = firstClip.volume.coerceIn(0f, 2f) * 100
 
-            // Build export command - if stabilization was applied, the video is already stabilized
+            // Build export command with all effects baked in
             val outputDir = File(applicationContext.externalFilesDir(null))
             outputDir.mkdirs()
             val outputFile = File(outputDir, "light-editor-output.mp4")
 
-            // If stabilization was applied, just copy the stabilized video
-            // Otherwise, regular export
-            val command = if (firstClip.stabilization != null) {
-                // Already stabilized video - just copy with volume
-                "-i \"$inputFile\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
-            } else {
-                "-ss ${startTimestamp} -i \"$inputFile\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
-            }
+            // Check what effects are applied
+            val hasPiP = firstClip.pip != null
+            val hasStabilization = firstClip.stabilization != null
+            val hasColorGrading = firstClip.colorGrading != null
+            val hasAudioEffects = firstClip.audioEffects.isNotEmpty()
 
-            FFmpegKit.run(command) { returnCode ->
-                if (returnCode == 0) {
-                    _uiState.value = _uiState.value.copy(
-                        isExporting = false,
-                        exportProgress = 1f,
-                        exportStatus = "Exported successfully"
-                    )
-                    Toast.makeText(
-                        applicationContext,
-                        "Export saved to ${outputFile.absolutePath}",
-                        Toast.LENGTH_LONG
-                    ).show()
-                } else {
-                    FFmpegKit.logLevel = FFmpegKitLogLevel.ERROR
-                    val error = FFmpegKitConfig.getLastError
-                    _uiState.value = _uiState.value.copy(
-                        isExporting = false,
-                        exportError = "FFmpeg error: $error"
-                    )
-                    Toast.makeText(
-                        applicationContext,
-                        "Export failed: $error",
-                        Toast.LENGTH_LONG
-                    ).show()
+            if (hasPiP || hasStabilization || hasColorGrading || hasAudioEffects) {
+                // Effects already applied - just copy
+                val command = "-i \"$inputFile\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
+                FFmpegKit.run(command) { returnCode ->
+                    if (returnCode == 0) {
+                        _uiState.value = _uiState.value.copy(
+                            isExporting = false,
+                            exportProgress = 1f,
+                            exportStatus = "Exported successfully"
+                        )
+                        Toast.makeText(
+                            applicationContext,
+                            "Export saved to ${outputFile.absolutePath}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } else {
+                        FFmpegKit.logLevel = FFmpegKitLogLevel.ERROR
+                        val error = FFmpegKitConfig.getLastError
+                        _uiState.value = _uiState.value.copy(
+                            isExporting = false,
+                            exportError = "FFmpeg error: $error"
+                        )
+                        Toast.makeText(
+                            applicationContext,
+                            "Export failed: $error",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            } else {
+                // Regular export
+                val command = "-ss ${startTimestamp} -i \"$inputFile\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
+                FFmpegKit.run(command) { returnCode ->
+                    if (returnCode == 0) {
+                        _uiState.value = _uiState.value.copy(
+                            isExporting = false,
+                            exportProgress = 1f,
+                            exportStatus = "Exported successfully"
+                        )
+                        Toast.makeText(
+                            applicationContext,
+                            "Export saved to ${outputFile.absolutePath}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } else {
+                        FFmpegKit.logLevel = FFmpegKitLogLevel.ERROR
+                        val error = FFmpegKitConfig.getLastError
+                        _uiState.value = _uiState.value.copy(
+                            isExporting = false,
+                            exportError = "FFmpeg error: $error"
+                        )
+                        Toast.makeText(
+                            applicationContext,
+                            "Export failed: $error",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
                 }
             }
         }

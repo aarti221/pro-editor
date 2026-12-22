@@ -21,5 +21,6 @@ data class Clip(
     val speedCurve: SpeedCurve? = null,
     val colorGrading: ColorGradingWheel? = null,
     val audioEffects: MutableList<AudioEffectPreset> = mutableListOf(),
-    val stabilization: StabilizationPreset? = null
+    val stabilization: StabilizationPreset? = null,
+    val pip: PipPreset? = null
 )

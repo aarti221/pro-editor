@@ -1,14 +1,14 @@
 package com.lighteditor.app.core.ui
 
-import com.lighteditor.app.core.models.Project
-import com.lighteditor.app.core.models.Clip
-import com.lighteditor.app.core.models.Keyframe
-import com.lighteditor.app.core.models.Track
+import com.lighteditor.app.core.FilterManager
+import com.lighteditor.app.core.models.*
+import com.lighteditor.app.core.models.FilterPreset.FilterCategory
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.viewModelScope
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import android.content.ApplicationContext
 import android.content.Context
 import android.widget.Toast
 import com.github.arthenica.ffmpegkit.FFmpegKit
@@ -17,7 +17,8 @@ import com.github.arthenica.ffmpegkit.FFmpegKitLogLevel
 import java.io.File
 
 class VideoEditorViewModel(
-    private val importVideoLauncher: ActivityResultLauncher<Intent>
+    private val importVideoLauncher: ActivityResultLauncher<Intent>,
+    private val applicationContext: ApplicationContext
 ) : ViewModel() {
 
     // Project state
@@ -44,11 +45,17 @@ class VideoEditorViewModel(
     private val _keyframeOperations = MutableStateFlow<Map<String, List<Keyframe>>>()
     val keyframeOperations: Flow<Map<String, List<Keyframe>>> = _keyframeOperations.asFlow()
 
-    // Audio mixing state
-    private val _audioMixLevel = MutableStateOf<Float>(1.0f)
-    val audioMixLevel: Flow<Float> = _audioMixLevel.asFlow()
-    private val _backgroundAudioPath = MutableStateFlow<String?>(null)
-    val backgroundAudioPath: Flow<String?> = _backgroundAudioPath.asFlow()
+    // Filter management
+    private val _filterManager = FilterManager(applicationContext)
+    val filterPresets by lazy { _filterManager.defaultCatalog }
+    val downloadedFilters by _filterManager.filterPresets.asFlow()
+    val isDownloading by MutableStateFlow(false)
+    val downloadProgress by MutableStateFlow(0f)
+    val downloadError by MutableStateFlow<String?>(null)
+
+    // Mode: Basic vs Advanced
+    private val _mode = MutableStateFlow(FilterManager.ModeState())
+    val mode: Flow<FilterManager.ModeState> = _mode.asFlow()
 
     init {
         viewModelScope.launch {
@@ -106,13 +113,13 @@ class VideoEditorViewModel(
                 _selectedClipId.value = newClip.id
 
                 Toast.makeText(
-                    applicationContext!!,
+                    applicationContext,
                     "Video imported successfully",
                     Toast.LENGTH_LONG
                 ).show()
             } else {
                 Toast.makeText(
-                    applicationContext!!,
+                    applicationContext,
                     "Video import cancelled",
                     Toast.LENGTH_SHORT
                 ).show()
@@ -120,38 +127,103 @@ class VideoEditorViewModel(
         }
     }
 
-    fun addTrack(kind: Track.TrackKind) {
+    // Filter: Download a preset
+    fun downloadFilter(presetId: String) {
         viewModelScope.launch {
-            val currentProject = _project.value
-            val newTracks = mutableListOf(currentProject.tracks)
-            newTracks.add(Track(kind = kind))
-            _project.value = currentProject.copy(tracks = newTracks)
-        }
-    }
+            isDownloading.value = true
+            downloadError.value = null
+            downloadProgress.value = 0f
 
-    fun removeTrack(index: Int) {
-        viewModelScope.launch {
-            val currentProject = _project.value
-            val newTracks = mutableListOf(currentProject.tracks)
-            newTracks.removeAt(index)
-            _project.value = currentProject.copy(tracks = newTracks)
-        }
-    }
-
-    fun selectClip(trackIndex: Int, clipIndex: Int) {
-        viewModelScope.launch {
-            _selectedClipId.value = currentProject.value.tracks[trackIndex].clips[clipIndex].id
-            _uiState.value = _uiState.value.copy(
-                selectedTrackIndex = trackIndex,
-                selectedClipIndex = clipIndex
+            _filterManager.downloadFilter(filterPresets.find { it.id == presetId }!!
             )
+
+            isDownloading.value = false
+            downloadProgress.value = 1f
         }
     }
 
-    fun deselectClip() {
-        _selectedClipId.value = null
+    // Filter: Download all
+    fun downloadAllFilters() {
+        viewModelScope.launch {
+            isDownloading.value = true
+            _filterManager.downloadAllFilters()
+            isDownloading.value = false
+        }
     }
 
+    // Filter: Get filter by ID (downloaded or bundled)
+    fun getFilter(presetId: String): FilterPreset? = _filterManager.getFilter(presetId)
+
+    // Filter: Apply filter to current clip
+    fun applyFilter(presetId: String) {
+        val filter = _filterManager.getFilter(presetId)!!
+        val currentProject = _project.value
+
+        // Find selected clip
+        val selectedClip = selectedClipId.value?.let { id ->
+            currentProject.tracks.flatMap { it.clips.filter { it.id == id } }.firstOrNull()
+        }
+
+        if (selectedClip == null || selectedClip.videoPath == null) {
+            Toast.makeText(
+                applicationContext,
+                "Select a clip first",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+
+        val outputDir = File(applicationContext.externalFilesDir(null))
+        outputDir.mkdirs()
+        val outputFile = File(outputDir, "filtered_${selectedClip.id}.mp4")
+
+        val success = _filterManager.applyFilterToVideo(
+            selectedClip.videoPath,
+            outputFile.absolutePath,
+            filter
+        ) { progress ->
+            // Update export progress with filter progress
+        }
+
+        if (success) {
+            // Add filtered clip to project
+            var newTracks = mutableListOf(currentProject.tracks)
+            val firstTrack = newTracks[0]
+            val filteredClip = Clip(
+                videoPath = outputFile.absolutePath,
+                startTime = selectedClip.startTime,
+                endTime = selectedClip.endTime,
+                isSelected: true
+            )
+            firstTrack.clips.add(filteredClip)
+            newTracks[0] = firstTrack
+
+            _project.value = currentProject.copy(tracks = newTracks)
+            _selectedClipId.value = filteredClip.id
+
+            Toast.makeText(
+                applicationContext,
+                "Filter applied successfully",
+                Toast.LENGTH_SHORT
+            ).show()
+        } else {
+            Toast.makeText(
+                applicationContext,
+                "Failed to apply filter",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    // Filter: Switch between Basic/Advanced mode
+    fun setMode(isAdvanced: Boolean) {
+        _mode.value = FilterManager.ModeState(isAdvanced = isAdvanced)
+    }
+
+    // Filter: Get mode state
+    fun getMode(): FilterManager.ModeState = _mode.value
+
+    // Trim operations
     fun trimClipStart(clipId: String, newStart: Duration) {
         viewModelScope.launch {
             val currentProject = _project.value
@@ -225,19 +297,15 @@ class VideoEditorViewModel(
             for (track in newTracks) {
                 for (i in 0 until track.clips.size) {
                     if (track.clips[i].id == clipId) {
-                        // Add or update keyframe
                         val existingIndex = track.clips[i].keyframes.indexOf { it.property == property && it.time == time }
                         if (existingIndex >= 0) {
                             track.clips[i].keyframes[existingIndex] = Keyframe(property = property, time = time, value = value)
                         } else {
                             track.clips[i].keyframes.add(Keyframe(property = property, time = time, value = value))
-                            // Sort by time
                             track.clips[i].keyframes.sortWith(Comparator { a, b -> a.time.compareTo(b.time) })
                         }
 
-                        // Update keyframe operations
                         val currentKfs = _keyframeOperations.value or emptyList()
-                        // Find and replace or add
                         var updated = false
                         val newKeyframesList = mutableListOf(currentKfs.filter { it.clipId != clipId })
                         newKeyframesList.add(KeyframeOperation(clipId = clipId, keyframes = track.clips[i].keyframes))
@@ -251,22 +319,14 @@ class VideoEditorViewModel(
         }
     }
 
-    // Helper data class for keyframe operations state
-    private data class KeyframeOperation(
-        val clipId: String,
-        val keyframes: MutableList<Keyframe>
-    )
-
     // Export project using FFmpegKit
     fun exportProject() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isExporting = true, exportProgress = 0f)
 
-            // Collect trim operations for video processing
             val ops = _trimOperations.value
             val currentProject = _project.value
 
-            // Find the first video track and its clips
             val videoTrack = currentProject.tracks.firstOrNull { it.kind == Track.TrackKind.VIDEO }
             if (videoTrack == null || videoTrack.clips.isEmpty()) {
                 _uiState.value = _uiState.value.copy(
@@ -274,7 +334,7 @@ class VideoEditorViewModel(
                     exportError = "No video tracks found"
                 )
                 Toast.makeText(
-                    applicationContext!!,
+                    applicationContext,
                     "No video tracks to export",
                     Toast.LENGTH_LONG
                 ).show()
@@ -282,8 +342,6 @@ class VideoEditorViewModel(
             }
 
             val firstClip = videoTrack.clips[0]
-
-            // Input file
             val inputFile = firstClip.videoPath
             if (inputFile == null || inputFile.isEmpty()) {
                 _uiState.value = _uiState.value.copy(
@@ -291,39 +349,23 @@ class VideoEditorViewModel(
                     exportError = "No input video file specified"
                 )
                 Toast.makeText(
-                    applicationContext!!,
+                    applicationContext,
                     "No input video file",
                     Toast.LENGTH_LONG
                 ).show()
                 return
             }
 
-            // Background audio file (if any)
-            val audioFile = _backgroundAudioPath.value
-
-            // Output file path
-            val outputDir = java.io.File(applicationContext!!.externalFilesDir(null))
-            outputDir.mkdirs()
-            val outputFile = java.io.File(outputDir, "light-editor-output.mp4")
-
-            // Build FFmpeg command based on trim operations
             val startTime = ops[firstClip.id]?.first ?: java.time.Duration.ZERO
             val endTime = ops[firstClip.id]?.second ?: firstClip.endTime
 
             val startTimestamp = durationToFfmpegTimestamp(startTime)
             val endTimestamp = durationToFfmpegTimestamp(endTime)
-
-            // Calculate trimmed duration
             val duration = calculateDuration(startTime, endTime)
 
-            // Build FFmpeg command with optional audio mixing
             val volumeFilter = firstClip.volume.coerceIn(0f, 2f) * 100
 
-            val command = if (audioFile != null && !audioFile.isEmpty()) {
-                "-ss $startTimestamp -i \"$inputFile\" -i \"$audioFile\" -t $duration -c copy -filter_complex \"[0:a][1:a]amix=inputs=2:duration=longest:gain0=1:gain1=1\" -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
-            } else {
-                "-ss $startTimestamp -i \"$inputFile\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
-            }
+            val command = "-ss $startTimestamp -i \"$inputFile\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${applicationContext.externalFilesDir(null)}/light-editor-output.mp4\""
 
             FFmpegKit.run(command) { returnCode ->
                 if (returnCode == 0) {
@@ -333,20 +375,19 @@ class VideoEditorViewModel(
                         exportStatus = "Exported successfully"
                     )
                     Toast.makeText(
-                        applicationContext!!,
-                        "Export saved to ${outputFile.absolutePath}",
+                        applicationContext,
+                        "Export saved",
                         Toast.LENGTH_LONG
                     ).show()
                 } else {
                     FFmpegKit.logLevel = FFmpegKitLogLevel.ERROR
-                    val output = FFmpegKitConfig.getLastOutput
                     val error = FFmpegKitConfig.getLastError
                     _uiState.value = _uiState.value.copy(
                         isExporting = false,
                         exportError = "FFmpeg error: $error"
                     )
                     Toast.makeText(
-                        applicationContext!!,
+                        applicationContext,
                         "Export failed: $error",
                         Toast.LENGTH_LONG
                     ).show()

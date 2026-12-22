@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">light editor</string>
+    <string name="action_import">Import</string>
+    <string name="action_export">Export</string>
+    <string name="action_add_track">Add Track</string>
+    <string name="action_remove_track">Remove</string>
+    <string name="action_export_dialog">Export</string>
+    <string name="export_success">Export successful!</string>
+    <string name="export_failed">Export failed</string>
+    <string name="permission_storage">Storage permission required</string>
+    <string name="permission_storage_description">Enable reading/writing videos</string>
+</resources>

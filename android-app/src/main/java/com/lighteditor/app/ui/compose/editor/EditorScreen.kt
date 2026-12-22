@@ -62,15 +62,13 @@ fun EditorScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalArrangement = Arrangement.start
             ) {
-                // Timeline area with playhead
+                // Timeline area - shows clips as resizable bars
                 TimelineArea(
                     project = project,
                     selectedClipId = selectedClipId,
-                    onClipSelect = { trackIndex, clipIndex in
+                    onClipSelect = { trackIndex, clipIndex ->
                         viewModel.selectClip(trackIndex, clipIndex)
-                    },
-                    onTrimStartChange = { /* TODO: implement trim handling */ },
-                    onTrimEndChange = { /* TODO: implement trim handling */ }
+                    }
                 )
 
                 Spacer(Modifier.height(8.dp))
@@ -81,7 +79,7 @@ fun EditorScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Spacer(Modifier.weight(1f))
-                    FilledButton(
+                    OutlinedButton(
                         onClick = { viewModel.addTrack(Track.TrackKind.VIDEO) },
                         enabled = project.tracks.isNotEmpty()
                     ) {
@@ -105,162 +103,238 @@ fun EditorScreen(
 fun TimelineArea(
     project: Project,
     selectedClipId: String?,
-    onClipSelect: (Int, Int) -> Unit,
-    onTrimStartChange: (Duration) -> Unit,
-    onTrimEndChange: (Duration) -> Unit
+    onClipSelect: (Int, Int) -> Unit
 ) {
-    var playheadPosition by remember { mutableStateOf(0.0) }
-    var isDraggingPlayhead by remember { mutableStateOf(false) }
-
     // Calculate total timeline duration
-    val totalDuration by remember {
-        val proj = project
-        proj.tracks.flatMap { it.clips.map { it.endTime - it.startTime } }.reduce(Duration.ZERO) { a, b -> a.plus(b) }
+    val totalDuration = remember {
+        project.tracks.flatMap { it.clips.map { it.endTime - it.startTime } }.reduce(Duration.ZERO) { a, b -> a.plus(b) }
+    }.inSeconds.coerceAtLeast(1)
+
+    // Clip width calculation - scaled for UI
+    clipWidthForDuration(durationSeconds: Int): Int {
+        (durationSeconds * 3).coerceIn(50, 300)
     }
 
-    // Timeline track
+    // Find clip by ID
+    findClipById(clipId: String): Clip? {
+        project.tracks.flatMap { it.clips.filter { it.id == clipId } }.firstOrNull()
+    }
+
+    // Clip drag state
+    var clipDragState by remember { mutableStateOf(ClipDrag.NONE) }
+    var draggedClipId by remember { mutableStateOf<String?>(null))
+    var dragOffset by remember { mutableStateOf(0) }
+
+    ClipDrag enum class {
+        NONE, START, END
+    }
+
+    // Draw timeline
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .height(120.dp)
+            .height(80.dp)
             .background(MaterialTheme.colorScheme.surface),
         contentAlignment = Alignment.Start
     ) {
-        // Draw tracks
-        project.tracks.forEachIndexed { trackIndex, track ->
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.Start
-            ) {
-                // Track label
-                Text(
-                    text = when (track.kind) {
-                        Track.TrackKind.VIDEO -> "Video Track ${trackIndex + 1}"
-                        Track.TrackKind.AUDIO -> "Audio Track ${trackIndex + 1}"
-                        else -> "Track ${trackIndex + 1}"
-                    },
-                    style = MaterialTheme.typography.caption,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.width(150.dp)
-                )
-
-                // Clips within track
-                track.clips.forEachIndexed { clipIndex, clip ->
-                    ClipOnTimeline(
-                        clip = clip,
-                        clipIndex = clipIndex,
-                        trackIndex = trackIndex,
-                        onSelect = { onClipSelect(trackIndex, clipIndex) },
-                        onTrimStartChange = onTrimStartChange,
-                        onTrimEndChange = onTrimEndChange
+        // Timeline background ruler
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val width = size.width
+            // Draw every-second markers
+            for (i in 0 until totalDuration) {
+                val x = (i.toFloat() / totalDuration * width).coerceIn(0f, width - 1f)
+                if (i % 10 == 0) {
+                    drawLine(
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
+                        strokeWidth = 1f,
+                        start = Offset(x, 0f),
+                        end = Offset(x, 8f)
+                    )
+                } else {
+                    drawLine(
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f),
+                        strokeWidth = 1f,
+                        start = Offset(x, 0f),
+                        end = Offset(x, 4f)
                     )
                 }
             }
         }
 
-        // Playhead (current time indicator)
-        if (isDraggingPlayhead) {
-            // During drag, show vertical line
-            Canvas(modifier = Modifier.size(4.dp, totalDuration.toFloat())) {
-                drawLine(
-                    color = MaterialTheme.colorScheme.primary,
-                    strokeWidth = 2f,
-                    startOffset = playheadPosition.toFloat(),
-                    endOffset = playheadPosition.toFloat()
-                )
-            }
-        } else {
-            // Default playhead position
-            Canvas(modifier = Modifier.size(4.dp, totalDuration.toFloat())) {
-                drawLine(
-                    color = MaterialTheme.colorScheme.primary,
-                    strokeWidth = 2f,
-                    startOffset = calculatePlayheadPosition(totalDuration, selectedClipId),
-                    endOffset = calculatePlayheadPosition(totalDuration, selectedClipId)
+        // Draw clips
+        project.tracks.forEachIndexed { trackIndex, track ->
+            track.clips.forEachIndexed { clipIndex, clip ->
+                ClipElement(
+                    clip = clip,
+                    clipIndex = clipIndex,
+                    trackIndex = trackIndex,
+                    onSelect = { onClipSelect(trackIndex, clipIndex) },
+                    dragState = clipDragState,
+                    draggedClipId = draggedClipId,
+                    dragOffset = dragOffset,
+                    totalDuration = totalDuration,
+                    width = width
                 )
             }
         }
 
-        // Drag interaction for playhead
-        Modifier.pointerInput(playheadPosition) {
-            if (!isDraggingPlayhead) {
-                detectTapGestures(
-                    onPress = { _, _, _ ->
-                        isDraggingPlayhead = true
-                    },
-                    onRelease = { _, _, _ ->
-                        isDraggingPlayhead = false
-                    }
-                )
+        // Playhead indicator
+        var playhead by remember { mutableStateOf(0) }
+        
+        // Set playhead based on selected clip
+        if (selectedClipId != null) {
+            val clip = findClipById(selectedClipId)
+            if (clip != null) {
+                playhead = clip.startTime.inSeconds
             }
+        }
 
-            if (isDraggingPlayhead) {
+        // Draw playhead
+        Canvas(modifier = Modifier.size(3.dp, size.height)) {
+            drawLine(
+                color = MaterialTheme.colorScheme.primary,
+                strokeWidth = 2f,
+                start = Offset(playhead.toFloat() / totalDuration * width, 0f),
+                end = Offset(playhead.toFloat() / totalDuration * width, size.height.toFloat())
+            )
+        }
+
+        // Drag gestures for clips and playhead
+        pointerInput(clipDragState, draggedClipId) {
+            // Double-tap to select clip
+            detectTapGestures(
+                onPress = { _, _, _ ->
+                    // Find clip under tap
+                    // TODO: implement hit testing
+                    clippedClipId = null
+                    clipDragState = ClipDrag.NONE
+                },
+                onRelease = { _, _, _ ->
+                    // Reset drag state on release
+                    clipDragState = ClipDrag.NONE
+                    draggedClipId = null
+                }
+            )
+
+            // Drag start detection
+            if (clipDragState == ClipDrag.NONE) {
                 detectDragGestures(
                     onDrag = { delta ->
-                        // Convert drag distance to timeline position
-                        val newPosition = playheadPosition + delta.x
-                        // Clamp to timeline bounds
-                        val clamped = newPosition.clamp(0f.toFloat(), totalDuration.toFloat())
-                        playheadPosition = clamped
+                        // Determine if dragging start or end handle
+                        // TODO: implement handle detection
+                        clipDragState = ClipDrag.START
+                        draggedClipId = /* clip under drag */ null
+                        dragOffset = 0
                     },
                     onDragEnd = { ->
-                        isDraggingPlayhead = false
-                        // TODO: update view model with new playhead position
+                        clipDragState = ClipDrag.NONE
+                        draggedClipId = null
+                    }
+                )
+            }
+
+            // Dragging start handle
+            if (clipDragState == ClipDrag.START) {
+                detectDragGestures(
+                    onDrag = { delta ->
+                        // Trim clip start
+                        val clip = findClipById(draggedClipId!!)
+                        if (clip != null) {
+                            val newStart = clip.startTime - java.time.Duration.ofSeconds(delta.x.toInt() / 10)
+                            onTrimStartChange(clip.id, newStart)
+                        }
+                        dragOffset = delta.x
+                    },
+                    onDragEnd = { ->
+                        clipDragState = ClipDrag.NONE
+                        draggedClipId = null
+                    }
+                )
+            }
+
+            // Dragging end handle
+            if (clipDragState == ClipDrag.END) {
+                detectDragGestures(
+                    onDrag = { delta ->
+                        // Trim clip end
+                        val clip = findClipById(draggedClipId!!)
+                        if (clip != null) {
+                            val newEnd = clip.endTime + java.time.Duration.ofSeconds(delta.x.toInt() / 10)
+                            onTrimEndChange(clip.id, newEnd)
+                        }
+                        dragOffset = delta.x
+                    },
+                    onDragEnd = { ->
+                        clipDragState = ClipDrag.NONE
+                        draggedClipId = null
                     }
                 )
             }
         }
-    }
 
-    // Helper function for playhead position
-    private fun calculatePlayheadPosition(totalDuration: Duration, selectedClipId: String?): Float {
-        if (selectedClipId == null) return 0f
-        // Find the selected clip and calculate its position
-        // Simplified: return position based on total duration
-        return 0f
+        // Clip elements drawn on top
+        project.tracks.forEachIndexed { trackIndex, track ->
+            track.clips.forEachIndexed { clipIndex, clip ->
+                ClipElement(
+                    clip = clip,
+                    clipIndex = clipIndex,
+                    trackIndex = trackIndex,
+                    onSelect = { onClipSelect(trackIndex, clipIndex) },
+                    dragState = clipDragState,
+                    draggedClipId = draggedClipId,
+                    dragOffset = dragOffset,
+                    totalDuration = totalDuration,
+                    width = width
+                )
+            }
+        }
     }
 }
 
 @Composable
-fun ClipOnTimeline(
+fun ClipElement(
     clip: Clip,
     clipIndex: Int,
     trackIndex: Int,
     onSelect: (Int, Int) -> Unit,
-    onTrimStartChange: (Duration) -> Unit,
-    onTrimEndChange: (Duration) -> Unit
+    dragState: ClipDrag,
+    draggedClipId: MutableState<String?>,
+    dragOffset: Int,
+    totalDuration: Int,
+    width: Float
 ) {
-    // Calculate clip position and width on timeline
-    val clipDuration = clip.endTime - clip.startTime
-    val clipWidth = (clipDuration.inSeconds * 100).toInt() // scaled for UI
+    // Calculate clip position and size
+    val clipDurationSeconds = (clip.endTime - clip.startTime).inSeconds.coerceAtLeast(1)
+    val clipX = // TODO: calculate based on clip position in timeline
+    val clipWidth = clipWidthForDuration(clipDurationSeconds)
+
+    // Handle drag highlights
+    val isStartHandle = dragState == ClipDrag.START && draggedClipId?.value == clip.id
+    val isEndHandle = dragState == ClipDrag.END && draggedClipId?.value == clip.id
 
     Card(
         modifier = Modifier
-            .fillMaxWidth()
-            .height(60.dp)
-            .width(clipWidth.coerceAtMost(200.dp))
-            .padding(2.dp),
-        elevation = 1.dp,
+            .width(clipWidth.coerceAtMost(300.dp))
+            .height(40.dp)
+            .x(clipX) // TODO: apply x offset
+            .padding(1.dp),
+        elevation = if (isStartHandle || isEndHandle) 4.dp else 1.dp,
         colors = CardDefaults.colors(
             defaultColor = MaterialTheme.colorScheme.surface,
             pressedColor = MaterialTheme.colorScheme.surfaceVariant
         )
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(4.dp),
+            modifier = Modifier.fillMaxWidth().padding(2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Clip thumbnail placeholder
             Box(
                 modifier = Modifier
-                    .width(40.dp)
-                    .height(40.dp)
+                    .width(30.dp)
+                    .height(30.dp)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
-                // TODO: Load clip thumbnail
                 Text(
                     text = clip.videoPath != null ? "V" : "A",
                     style = MaterialTheme.typography.body2,
@@ -270,29 +344,18 @@ fun ClipOnTimeline(
 
             Spacer(Modifier.width(4.dp))
 
-            // Clip info
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.Start
-            ) {
-                Text(
-                    text = "Clip ${clipIndex + 1}",
-                    style = MaterialTheme.typography.body2,
-                    overflow = TextOverflow.Ellipsis,
-                    maxLines = 1
-                )
-                Text(
-                    text = "${clipDuration.inSeconds}s",
-                    style = MaterialTheme.typography.caption,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            // Clip duration
+            Text(
+                text = "${clipDurationSeconds}s",
+                style = MaterialTheme.typography.body1,
+                overflow = TextOverflow.Ellipsis,
+                maxLines = 1
+            )
 
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.weight(1f))
 
             // Selection indicator
-            if (clip.isSelected) {
+            if (clip.id == selectedClipId) {
                 Icon(
                     imageVector = Icons.Check,
                     contentDescription = "Selected",
@@ -300,33 +363,23 @@ fun ClipOnTimeline(
                 )
             }
 
-            // Trim handles (drag edges)
-            // Start trim handle
-            PointerInterceptor(
-                modifier = Modifier
-                    .width(8.dp)
-                    .fillMaxHeight()
-                    .background(MaterialTheme.colorScheme.surface),
-                pointerInput = {},
-                onPointerEvent = { event ->
-                    // TODO: implement trim start drag
-                    Unit
-                }
-            )
+            // Start trim handle (left edge)
+            if (isStartHandle) {
+                Icon(
+                    imageVector = Icons.Remove,
+                    contentDescription = "Trim start",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
 
-            // End trim handle
-            PointerInterceptor(
-                modifier = Modifier
-                    .width(8.dp)
-                    .fillMaxHeight()
-                    .background(MaterialTheme.colorScheme.surface)
-                    .align(Alignment.End),
-                pointerInput = {},
-                onPointerEvent = { event ->
-                    // TODO: implement trim end drag
-                    Unit
-                }
-            )
+            // End trim handle (right edge)
+            if (isEndHandle) {
+                Icon(
+                    imageVector = Icons.Add,
+                    contentDescription = "Trim end",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
         }
     }
 }

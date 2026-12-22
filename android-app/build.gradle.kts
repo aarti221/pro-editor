@@ -6,15 +6,15 @@ plugins {
 }
 
 android {
-    namespace "com.lighteditor.app"
-    compileSdk 37
-    targetSdk 33
+    namespace = "com.lighteditor.app"
+    compileSdk = 37
+    targetSdk = 33
 
     defaultConfig {
-        applicationId "com.lighteditor.app"
-        minSdk 24
-        versionCode 1
-        versionName "1.0"
+        applicationId = "com.lighteditor.app"
+        minSdk = 24
+        versionCode = 1
+        versionName = "1.0"
     }
 
     buildFeatures {

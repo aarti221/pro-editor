@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Light Editor</string>
+    <string name="import">Import</string>
+    <string name="export">Export</string>
+    <string name="trim_start">Trim Start</string>
+    <string name="trim_end">Trim End</string>
+    <string name="title_activity_main">Light Editor</string>
+</resources>

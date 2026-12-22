@@ -1,2 +1,16 @@
 rootProject.name = "pro-editor"
-include ":app"
+
+# Multiplatform module
+pluginManagement {
+    repositories.google()
+    mavenCentral()
+}
+
+dependencyResolutionManagement {
+    repositories.setRoot(
+        mavenCentral()
+    )
+}
+
+include(":multiplatform")
+include(":android-app")

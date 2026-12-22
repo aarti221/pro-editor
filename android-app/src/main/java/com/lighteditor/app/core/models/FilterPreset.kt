@@ -22,9 +22,9 @@ enum class FilterCategory {
     PORTRAIT,     // Skin beauty, portrait
     ACTION,       // Fast, dynamic, glitch
     ARTISTIC,     // Creative, experimental
-    B&W,          // Black & white effects
+    BW,          // Black & white effects
     OVERLAY       // Textures, light leaks, dust
-)
+}
 
 data class FilterDownloadInfo(
     val presetId: String,

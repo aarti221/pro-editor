@@ -1,22 +1,26 @@
 package com.lighteditor.app.core.models
 
+import java.time.Duration
 import java.util.*
 
+/**
+ * Base type for timeline effects. [Keyframe]/[KeyframeProperty] live in Keyframe.kt.
+ */
 sealed class Effect {
     val id: String = java.util.UUID.randomUUID().toString()
-    val name: String
+    abstract val name: String
     var isEnabled: Boolean = true
 }
 
 data class TransitionEffect(
     override val name: String = "Transition",
     val transitionType: TransitionType = TransitionType.FADE,
-    val duration: Duration = Duration.ofSeconds(0.5),
+    val duration: Duration = Duration.ofMillis(500),
     val direction: Int = 1
 ) : Effect()
 
-enum class TransitionType {
-    FADE, SLIDE, WIPE, SPIN, MASK, DISSOLVE
+enum class TransitionType(val displayName: String) {
+    FADE("Fade"), SLIDE("Slide"), WIPE("Wipe"), SPIN("Spin"), MASK("Mask"), DISSOLVE("Dissolve")
 }
 
 data class FilterEffect(
@@ -37,17 +41,6 @@ data class ColorCorrectionEffect(
     val hue: Float = 0.0f
 ) : Effect()
 
-data class Keyframe(
-    val id: String = java.util.UUID.randomUUID().toString(),
-    val property: KeyframeProperty,
-    val time: Double,
-    val value: Float
-)
-
-enum class KeyframeProperty {
-    POSITION_X, POSITION_Y, SCALE, ROTATION, OPACITY, VOLUME
-}
-
 data class TextOverlayEffect(
     override val name: String = "Text",
     val text: String = "Your text here",
@@ -55,8 +48,16 @@ data class TextOverlayEffect(
     val color: Int = android.graphics.Color.WHITE,
     val position: Pair<Float, Float> = Pair(0.5f, 0.5f),
     val animation: TextAnimation = TextAnimation.NONE
-)
+) : Effect()
 
-enum class TextAnimation {
-    NONE, FADE_IN, SLIDE_IN, TYPEWRITER, ANIMATED
+enum class TextAnimation(val displayName: String) {
+    NONE("None"), FADE_IN("Fade In"), SLIDE_IN("Slide In"), TYPEWRITER("Typewriter"), ANIMATED("Animated")
 }
+
+/** A named text style offered by the text overlay screen. */
+data class TextPreset(
+    val name: String,
+    val fontSize: Float,
+    val color: Int,
+    val animation: TextAnimation
+)

@@ -18,7 +18,7 @@ data class LutPreset(
 enum class LutCategory {
     COLOR,        // Color grading LUTs
     VINTAGE,      // Film emulation LUTs
-    B&W,          // Black & white conversion LUTs
+    BW,          // Black & white conversion LUTs
     PORTRAIT,     // Skin tone LUTs
     CINEMATIC,    // Cinematic looks
     LOG,          // Log to Rec.709 conversion

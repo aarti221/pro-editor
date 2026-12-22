@@ -1,133 +1,117 @@
 package com.lighteditor.app.ui.compose.transitions
 
-import androidx.compose.foundation.*;
-import androidx.compose.foundation.layout.*;
-import androidx.compose.foundation.pointer.*;
-import androidx.compose.material3.*;
-import androidx.compose.runtime.*;
-import androidx.compose.ui.*;
-import androidx.compose.ui.graphics.*;
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.lighteditor.app.R
-import com.lighteditor.app.core.models.Clip
+import androidx.navigation.NavController
 import com.lighteditor.app.core.models.Project
+import com.lighteditor.app.core.models.TransitionType
 import com.lighteditor.app.core.ui.VideoEditorViewModel
 import com.lighteditor.app.di.provideLightEditorComponent
-import kotlin.math.floor
+import java.time.Duration
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TransitionsScreen(
     viewModel: VideoEditorViewModel = provideLightEditorComponent().viewModel,
-    onApplyTransition: (Clip, TransitionType, Duration) -> Unit
+    navController: NavController,
+    onApplyTransition: (TransitionType, Duration) -> Unit
 ) {
-    val uiState by viewModel.uiState.collectAsState()
-    val project by viewModel.project.collectAsState()
+    val uiState by viewModel.uiState.collectAsState(initial = VideoEditorViewModel.UiState.INITIAL)
+    val project by viewModel.project.collectAsState(initial = Project())
+    var durationMs by remember { mutableStateOf(500L) }
 
-    MaterialTheme {
-        Scaffold(
-            scaffoldState = rememberScaffoldState(),
-            topBar = {
-                TopAppBar(
-                    title = { Text("Transitions") },
-                    navigationIcon = {
-                        Icon(
-                            imageVector = Icons.Back,
-                            contentDescription = "Back",
-                            onClick = { /* return to editor */ }
-                        )
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Transitions") },
+                navigationIcon = {
+                    IconButton(onClick = { navController.popBackStack() }) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = "Back")
                     }
-                )
-            }
-        ) { padding ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                horizontalAlignment = Alignment.Start
-            ) {
-                // Transitions category selector
-                TabRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = Padding(horizontal = 4.dp),
-                    tabs = {
-                        val transitionTypes = arrayListOf(
-                            TransitionType.FADE,
-                            TransitionType.SLIDE,
-                            TransitionType.WIPE,
-                            TransitionType.SPIN,
-                            TransitionType.MASK,
-                            TransitionType.DISSOLVE
-                        )
-
-                        transitionTypes.forEach { transitionType ->
-                            Tab(
-                                selected = uiState.selectedTransitionType == transitionType,
-                                onClick = {
-                                    viewModel.selectedTransitionType = transitionType
-                                }
-                            ) {
-                                Text(transitionType.displayName)
-                            }
-                        }
-                    },
-                    indicator = {
-                        Box(
-                            modifier = Modifier.height(2.dp),
-                            background = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                )
-
-                Spacer(Modifier.height(8.dp))
-
-                // Available transitions list
-                if (project.tracks.isEmpty() || project.tracks[0].clips.size < 2) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center,
-                        background = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
-                        content = {
-                            Text(
-                                text = "Add at least 2 clips to apply transitions",
-                                style = MaterialTheme.typography.body1,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-                            )
-                        }
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            TabRow(selectedTabIndex = TransitionType.entries.indexOf(uiState.selectedTransitionType).coerceAtLeast(0)) {
+                TransitionType.entries.forEach { type ->
+                    Tab(
+                        selected = uiState.selectedTransitionType == type,
+                        onClick = { viewModel.setSelectedTransitionType(type) },
+                        text = { Text(type.displayName) }
                     )
-                } else {
-                    // Transition cards grid
-    val availableTransitions = getAvailableTransitions(project)
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        horizontalAlignment = Alignment.Start
-                    ) {
-                        availableTransitions.forEach { transition ->
-                            TransitionCard(
-                                transition = transition,
-                                isSelected = uiState.selectedTransitionType == transition.type,
-                                onSelect = {
-                                    viewModel.selectedTransitionType = transition.type
-                                },
-                                onApply = {
-                                    // Apply transition between clips
-                                    val clipIndex = it.clipIndex
-                                    val targetClipIndex = if (clipIndex < project.tracks[0].clips.size - 1) {
-                                        clipIndex + 1
-                                    } else {
-                                        clipIndex
-                                    }
-                                    val targetClip = project.tracks[0].clips[targetClipIndex]
-                                    onApplyTransition(
-                                        targetClip,
-                                        transition.type,
-                                        transition.duration
-                                    )
-                                    // Return to editor screen
-                                }
-                            )
-                        }
+                }
+            }
+
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Duration", style = MaterialTheme.typography.labelLarge)
+                listOf(500L, 1000L, 2000L).forEach { ms ->
+                    FilterChip(
+                        selected = durationMs == ms,
+                        onClick = { durationMs = ms },
+                        label = { Text("${ms / 1000.0}s") }
+                    )
+                }
+            }
+
+            val clipCount = project.tracks.firstOrNull()?.clips?.size ?: 0
+            if (clipCount < 2) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        "Add at least 2 clips to apply transitions",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            } else {
+                LazyColumn(
+                    Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(TransitionType.entries.toList()) { type ->
+                        TransitionCard(
+                            type = type,
+                            isSelected = uiState.selectedTransitionType == type,
+                            durationMs = durationMs,
+                            onSelect = { viewModel.setSelectedTransitionType(type) },
+                            onApply = { onApplyTransition(type, Duration.ofMillis(durationMs)) }
+                        )
                     }
                 }
             }
@@ -137,172 +121,40 @@ fun TransitionsScreen(
 
 @Composable
 fun TransitionCard(
-    transition: TransitionInfo,
+    type: TransitionType,
     isSelected: Boolean,
+    durationMs: Long,
     onSelect: () -> Unit,
     onApply: () -> Unit
 ) {
-    val colors = if (isSelected) {
-        MaterialTheme.colorScheme.copy(
-            primary = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
-        )
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant
-    }
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(4.dp),
-        elevation = 1.dp,
-        colors = CardDefaults.colors(
-            defaultColor = MaterialTheme.colorScheme.surface,
-            pressedColor = colors
-        )
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(8.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.Start
+    Card(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Transition type icon and name
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = transition.icon,
-                    contentDescription = transition.displayName,
-                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(Modifier.width(4.dp))
+            Column(Modifier.weight(1f)) {
+                Text(type.displayName, style = MaterialTheme.typography.titleSmall)
                 Text(
-                    text = transition.displayName,
-                    style = MaterialTheme.typography.body1,
-                    overflow = TextOverflow.Ellipsis,
-                    maxLines = 1
-                )
-            }
-
-            // Transition duration
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "${transition.duration.inSeconds}s",
-                    style = MaterialTheme.typography.caption,
+                    "${durationMs / 1000.0}s · ${descriptionFor(type)}",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Spacer(Modifier.weight(1f))
-                // Duration selector pills
-                Row(
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    PillButton(duration = Duration.ofSeconds(0.5f), selected = transition.duration.inSeconds == 0) {
-                        onSelect()
-                    }
-                    PillButton(duration = Duration.ofSeconds(1f), selected = transition.duration.inSeconds == 1) {
-                        onSelect()
-                    }
-                    PillButton(duration = Duration.ofSeconds(2f), selected = transition.duration.inSeconds == 2) {
-                        onSelect()
-                    }
-                }
+            }
+            if (isSelected) {
+                Button(onClick = onApply) { Text("Apply") }
+            } else {
+                Button(onClick = onSelect) { Text("Select") }
             }
         }
     }
 }
 
-@Composable
-fun PillButton(
-    duration: Duration,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    val colors = if (selected) {
-        MaterialTheme.colorScheme.copy(
-            primary = MaterialTheme.colorScheme.primary
-        )
-    } else {
-        MaterialTheme.colorScheme.surface
-    }
-
-    Box(
-        modifier = Modifier
-            .width(40.dp)
-            .height(24.dp)
-            .background(colors.primary)
-            .padding(2.dp),
-        contentAlignment = Alignment.Center,
-        content = {
-            Text(
-                text = "${duration.inSeconds}s",
-                style = MaterialTheme.typography.labelSmall,
-                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-            )
-        }
-    )
-}
-
-@Composable
-fun getAvailableTransitions(project: Project): List<TransitionInfo> {
-    // Return transitions that can be applied based on project state
-    listOf(
-        TransitionInfo(
-            type = TransitionType.FADE,
-            displayName = "Fade",
-            icon = Icons.Fade,
-            duration = Duration.ofSeconds(0.5f)
-        ),
-        TransitionInfo(
-            type = TransitionType.SLIDE,
-            displayName = "Slide",
-            icon = Icons.ArrowForward,
-            duration = Duration.ofSeconds(0.5f)
-        ),
-        TransitionInfo(
-            type = TransitionType.WIPE,
-            displayName = "Wipe",
-            icon = Icons.Remove,
-            duration = Duration.ofSeconds(0.5f)
-        ),
-        TransitionInfo(
-            type = TransitionType.SPIN,
-            displayName = "Spin",
-            icon = Icons.ArrowDropDown,
-            duration = Duration.ofSeconds(0.75f)
-        ),
-        TransitionInfo(
-            type = TransitionType.MASK,
-            displayName = "Mask",
-            icon = Icons.Image,
-            duration = Duration.ofSeconds(0.5f)
-        ),
-        TransitionInfo(
-            type = TransitionType.DISSOLVE,
-            displayName = "Dissolve",
-            icon = Icons.Transform,
-            duration = Duration.ofSeconds(0.5f)
-        )
-    )
-}
-
-data class TransitionInfo(
-    val type: TransitionType,
-    val displayName: String,
-    val icon: Int,
-    val duration: Duration
-)
-
-enum class TransitionType {
-    FADE("Fade"),
-    SLIDE("Slide"),
-    WIPE("Wipe"),
-    SPIN("Spin"),
-    MASK("Mask"),
-    DISSOLVE("Dissolve");
-
-    val displayName: String
-        get() = name.capitalize()
+private fun descriptionFor(type: TransitionType): String = when (type) {
+    TransitionType.FADE -> "Cross-fade between clips"
+    TransitionType.SLIDE -> "Slide-in from the side"
+    TransitionType.WIPE -> "Wipe across the frame"
+    TransitionType.SPIN -> "Rotating transition"
+    TransitionType.MASK -> "Mask reveal"
+    TransitionType.DISSOLVE -> "Dissolve blend"
 }

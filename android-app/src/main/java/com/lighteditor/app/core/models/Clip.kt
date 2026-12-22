@@ -24,5 +24,7 @@ data class Clip(
     val stabilization: StabilizationPreset? = null,
     val pip: PipPreset? = null,
     val blendMode: BlendModePreset? = null,
-    val lut: LutPreset? = null
+    val lut: LutPreset? = null,
+    val transition: TransitionEffect? = null,
+    val textOverlays: MutableList<TextOverlayEffect> = mutableListOf()
 )

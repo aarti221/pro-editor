@@ -24,4 +24,4 @@ enum class BlendMode {
     COLOR_BURN, // Color burn (darken)
     DIFFERENCE, // Difference blending
     EXCLUSION   // Exclusion blending
-)
+}

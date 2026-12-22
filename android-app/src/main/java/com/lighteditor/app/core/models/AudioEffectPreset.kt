@@ -17,4 +17,4 @@ enum class EffectType {
     REVERB,        // Hall/reverb effect
     EQUALIZER,     // EQ filter
     LIMITER        // True peak limiter
-)
+}

@@ -20,4 +20,4 @@ enum class TrackType {
     FACE,     // Face tracking
     MOTION,   // General motion tracking
     CUSTOM    // User-defined tracking area
-)
+}

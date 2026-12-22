@@ -26,4 +26,4 @@ enum class StabilizationMethod {
     EUCLIDEAN,         // Euclidean transformation
     AFFINE,            // Affine transformation
     HOMOGRAPHY         // Homography (perspective)
-)
+}

@@ -1,121 +1,31 @@
 package com.lighteditor.app.core
 
-import com.lighteditor.app.core.models.*
+import android.content.Context
 import com.github.arthenica.ffmpegkit.FFmpegKit
-import com.github.arthenica.ffmpegkit.FFmpegKitConfig
-import com.github.arthenica.ffmpegkit.FFmpegKitLogLevel
+import com.github.arthenica.ffmpegkit.ReturnCode
+import com.lighteditor.app.core.models.DownloadStatus
+import com.lighteditor.app.core.models.FilterCategory
+import com.lighteditor.app.core.models.FilterDownloadInfo
+import com.lighteditor.app.core.models.FilterPreset
 import java.io.File
 import java.util.*
 
-class FilterManager(private val appContext: android.content.ApplicationContext) {
+/**
+ * Owns the filter catalog, local (offline) storage of downloaded presets and
+ * FFmpeg-based application of a filter to a video file.
+ */
+class FilterManager(private val appContext: Context) {
 
     // Storage directory for downloaded filters
-    private val filtersDir: File {
-        val dir = File(appContext.externalFilesDir(null), "filters")
-        dir.mkdirs()
-        dir
-    }
+    private val filtersDir: File
+        get() = File(appContext.getExternalFilesDir(null) ?: appContext.filesDir, "filters")
+            .apply { mkdirs() }
 
     // Default filter catalog (bundled with app, can be updated online)
-    private val defaultCatalog = listOf(
-        FilterPreset(
-            name = "Vintage",
-            category = FilterCategory.VINTAGE,
-            description = "Classic vintage film look",
-            parameters = mapOf(
-                "temperature" to 0.8f,
-                "tint" to 0.1f,
-                "exposure" to 0.1f,
-                "contrast" to 1.1f,
-                "highlights" to -0.2f,
-                "shadows" to 0.3f
-            ),
-            sortKey = 1
-        ),
-        FilterPreset(
-            name = "Cinematic",
-            category = FilterCategory.COLOR,
-            description = "Cinematic color grading",
-            parameters = mapOf(
-                "temperature" to -0.3f,
-                "tint" to 0.0f,
-                "exposure" to 0.0f,
-                "contrast" to 1.2f,
-                "highlights" to -0.3f,
-                "shadows" to 0.2f,
-                "saturation" to 0.9f
-            ),
-            sortKey = 2
-        ),
-        FilterPreset(
-            name = "Warm",
-            category = FilterCategory.LIGHT,
-            description = "Warm, sunny tones",
-            parameters = mapOf(
-                "temperature" to 1.2f,
-                "exposure" to 0.1f,
-                "highlights" to -0.1f,
-                "shadows" to 0.1f
-            ),
-            sortKey = 3
-        ),
-        FilterPreset(
-            name = "Cool",
-            category = FilterCategory.LIGHT,
-            description = "Cool, blue tones",
-            parameters = mapOf(
-                "temperature" to -1.2f,
-                "exposure" to 0.0f,
-                "shadows" to -0.1f
-            ),
-            sortKey = 4
-        ),
-        FilterPreset(
-            name = "High Contrast",
-            category = FilterCategory.COLOR,
-            description = "High contrast, punchy look",
-            parameters = mapOf(
-                "contrast" to 1.5f,
-                "highlights" to -0.4f,
-                "shadows" to 0.3f,
-                "saturation" to 1.1f
-            ),
-            sortKey = 5
-        ),
-        FilterPreset(
-            name = "B&W Classic",
-            category = FilterCategory.B&W,
-            description = "Classic black and white",
-            parameters = mapOf(
-                "contrast" to 1.2f,
-                "saturation" to 0.0f
-            ),
-            sortKey = 6
-        ),
-        FilterPreset(
-            name = "Vibrant",
-            category = FilterCategory.COLOR,
-            description = "Vibrant, saturated colors",
-            parameters = mapOf(
-                "saturation" to 1.5f,
-                "contrast" to 1.1f
-            ),
-            sortKey = 7
-        ),
-        FilterPreset(
-            name = "Matte",
-            category = FilterCategory.OVERLAY,
-            description = "Matte finish, muted colors",
-            parameters = mapOf(
-                "contrast" to 0.9f,
-                "saturation" to 0.8f
-            ),
-            sortKey = 8
-        )
-    )
+    val defaultCatalog: List<FilterPreset> = DEFAULT_CATALOG
 
-    // Filter download URLs (simulated - in real app these would be CDN endpoints)
-    private val filterDownloadUrls = mapOf(
+    // Filter download URLs (simulated - in a real app these would be CDN endpoints)
+    private val filterDownloadUrls: Map<String, String> = mapOf(
         "vintage" to "https://example.com/filters/vintage.json",
         "cinematic" to "https://example.com/filters/cinematic.json",
         "warm" to "https://example.com/filters/warm.json",
@@ -126,122 +36,80 @@ class FilterManager(private val appContext: android.content.ApplicationContext) 
         "matte" to "https://example.com/filters/matte.json"
     )
 
-    // Download a single filter
-    fun downloadFilter(preset: FilterPreset) {
-        viewModelScope.launch {
-            val url = filterDownloadUrls[preset.id] ?: ""
-            if (url.isEmpty()) {
-                // Use bundled default parameters
-                preset.downloaded = true
-                preset.downloadProgress = 1.0f
-                return@launch
-            }
+    /**
+     * Downloads (or simulates the download of) a single filter and stores it
+     * locally as JSON so it stays available offline. Returns the updated preset.
+     */
+    fun downloadFilter(preset: FilterPreset, onProgress: (Float) -> Unit = {}): FilterPreset {
+        val url = filterDownloadUrls[preset.name.lowercase().replace(" ", "-")] ?: ""
+        val json = buildString {
+            append("{\n")
+            append("  \"id\": \"${preset.id}\",\n")
+            append("  \"name\": \"${preset.name}\",\n")
+            append("  \"category\": \"${preset.category.name}\",\n")
+            append("  \"sourceUrl\": \"$url\",\n")
+            append("  \"parameters\": {\n")
+            append(preset.parameters.entries.joinToString(",\n") { (key, value) ->
+                "    \"$key\": $value"
+            })
+            append("\n  }\n")
+            append("}")
+        }
+        File(filtersDir, "${preset.id}.json").writeText(json)
+        onProgress(1.0f)
+        return preset.copy(isDownloaded = true, downloadProgress = 1.0f)
+    }
 
-            preset.downloadProgress = 0.0f
-            preset.status = DownloadStatus.DOWNLOADING
-            preset.lastAttempt = System.currentTimeMillis()
-
-            // Simulate download with timeout
-            // In real app: use OkHttp/Retrofit to download from URL
-            val totalSize = 1024 * 1024 // 1MB sim
-            var downloaded = 0
-
-            // Simulated download loop (would be real network call)
-            while (downloaded < totalSize && preset.downloadProgress < 1.0f) {
-                downloaded += 1024 // 1KB sim increment
-                val progress = downloaded.toFloat() / totalSize
-                preset.downloadProgress = progress.coerceIn(0f, 1f)
-                // TODO: Update UI via callback or LiveData
-                Thread.sleep(10) // Simulate work
-            }
-
-            if (preset.downloadProgress >= 1.0f) {
-                // Save filter file locally
-                val filterFile = File(filtersDir, "${preset.id}.json")
-                val json = buildString {
-                    append("{\n")
-                    append("  \"id\": \"${preset.id}\",\n")
-                    append("  \"name\": \"${preset.name}\",\n")
-                    append("  \"category\": \"${preset.category.name}\",\n")
-                    append("  \"parameters\": {\n")
-                    preset.parameters.entries.forEach { (key, value) ->
-                        append("    \"${key}\": ${value.toString()},\n")
-                    }
-                    append("  }\n")
-                    append("}")
-                }
-                filterFile.writeText(json)
-                preset.downloaded = true
-                preset.downloadProgress = 1.0f
-                preset.status = DownloadStatus.COMPLETED
-            } else {
-                preset.status = DownloadStatus.FAILED
-                preset.error = "Download timeout"
-            }
+    /** Downloads every filter in the catalog, reporting overall progress 0..1. */
+    fun downloadAllFilters(onProgress: (Float) -> Unit = {}): List<FilterPreset> {
+        val total = defaultCatalog.size
+        return defaultCatalog.mapIndexed { index, preset ->
+            downloadFilter(preset) { p -> onProgress((index + p) / total) }
         }
     }
 
-    // Download all filters from catalog
-    fun downloadAllFilters() {
-        viewModelScope.launch {
-            defaultCatalog.forEach { downloadFilter(it) }
-        }
-    }
-
-    // Get a filter by ID (downloaded or from catalog)
+    /** Get a filter by ID (downloaded copy first, then the bundled catalog). */
     fun getFilter(presetId: String): FilterPreset? {
-        // First check downloaded filters
-        val downloadedFile = File(filtersDir, "${presetId}.json")
+        val downloadedFile = File(filtersDir, "$presetId.json")
         if (downloadedFile.exists()) {
-            return parseFilterFile(downloadedFile)
+            parseFilterFile(downloadedFile)?.let { return it }
         }
-
-        // Check default catalog
         return defaultCatalog.find { it.id == presetId }
+            ?: defaultCatalog.find { it.name.lowercase() == presetId.lowercase() }
     }
+
+    fun downloadInfoFor(preset: FilterPreset): FilterDownloadInfo = FilterDownloadInfo(
+        presetId = preset.id,
+        url = filterDownloadUrls[preset.name.lowercase().replace(" ", "-")] ?: "",
+        fileName = "${preset.id}.json",
+        fileSize = File(filtersDir, "${preset.id}.json").length(),
+        status = if (preset.isDownloaded) DownloadStatus.COMPLETED else DownloadStatus.PENDING
+    )
 
     // Parse filter from JSON file
     private fun parseFilterFile(file: File): FilterPreset? {
-        try {
+        return try {
             val json = file.readText()
             val id = extractJsonValue(json, "id")
             val name = extractJsonValue(json, "name")
             val categoryStr = extractJsonValue(json, "category")
             val parameters = mutableMapOf<String, Float>()
 
-            // Parse parameters entries
-            val start = json.indexOf("\"parameters\": {")
+            val start = json.indexOf("\"parameters\"")
             val end = json.lastIndexOf("}")
             if (start > 0 && end > start) {
-                val paramsJson = json.substring(start + 15, end)
-                val keyValuePairs = paramsJson.split(",")
-                keyValuePairs.forEach { pair ->
-                    val trimmed = pair.trim()
-                    if (trimmed.contains(":")) {
-                        val parts = trimmed.split(":")
-                        if (parts.size == 2) {
-                            val key = parts[0].trim().replace("\"", "").trim()
-                            val value = parts[1].trim().toFloat()
-                            parameters[key] = value
-                        }
+                json.substring(start, end).split(",").forEach { pair ->
+                    val kv = pair.split(":")
+                    if (kv.size == 2 && kv[1].trim().toFloatOrNull() != null) {
+                        val key = kv[0].trim().replace("\"", "").trim()
+                        if (key.isNotEmpty()) parameters[key] = kv[1].trim().toFloat()
                     }
                 }
             }
 
-            val category = when (categoryStr) {
-                "COLOR" -> FilterCategory.COLOR
-                "LIGHT" -> FilterCategory.LIGHT
-                "VINTAGE" -> FilterCategory.VINTAGE
-                "MODERN" -> FilterCategory.MODERN
-                "PORTRAIT" -> FilterCategory.PORTRAIT
-                "ACTION" -> FilterCategory.ACTION
-                "ARTISTIC" -> FilterCategory.ARTISTIC
-                "B&W" -> FilterCategory.B&W
-                "OVERLAY" -> FilterCategory.OVERLAY
-                else -> FilterCategory.COLOR
-            }
+            val category = FilterCategory.entries.find { it.name == categoryStr } ?: FilterCategory.COLOR
 
-            return FilterPreset(
+            FilterPreset(
                 id = id ?: UUID.randomUUID().toString(),
                 name = name ?: "Filter",
                 category = category,
@@ -251,82 +119,66 @@ class FilterManager(private val appContext: android.content.ApplicationContext) 
             )
         } catch (e: Exception) {
             e.printStackTrace()
-            return null
+            null
         }
     }
 
     private fun extractJsonValue(json: String, key: String): String? {
-        val keyRegex = "\"${key}\":\\s*\"([^\"]+)\""
-        val pattern = java.util.regex.Pattern.compile(keyRegex)
-        val matcher = pattern.matcher(json)
-        return if (matcher.find()) matcher.group(1) else null
+        val keyRegex = "\"$key\":\\s*\"([^\"]+)\""
+        return java.util.regex.Pattern.compile(keyRegex).matcher(json).let {
+            if (it.find()) it.group(1) else null
+        }
     }
 
-    // Apply filter to video using FFmpeg
+    /**
+     * Applies [filter] to the video at [inputPath], writing the result to [outputPath].
+     * Runs asynchronously on FFmpegKit; [onComplete] receives true when FFmpeg succeeded.
+     */
     fun applyFilterToVideo(
         inputPath: String,
         outputPath: String,
         filter: FilterPreset,
-        onProgress: (Float) -> Unit? = null
-    ): Boolean {
-        viewModelScope.launch {
-            // Build FFmpeg filter chain from parameters
-            val filterChain = buildFilterChain(filter)
+        onProgress: (Float) -> Unit = {},
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        val filterChain = buildFilterChain(filter)
+        val command = "-y -i \"$inputPath\" $filterChain -c:a copy \"$outputPath\""
 
-            val command = "-i \"$inputPath\" $filterChain -c copy \"$outputPath\""
-
-            FFmpegKit.run(command) { returnCode ->
-                if (returnCode == 0) {
-                    // Filter applied successfully
-                    onProgress?.invoke(1.0f)
-                    return@launch true
-                } else {
-                    FFmpegKit.logLevel = FFmpegKitLogLevel.ERROR
-                    val error = FFmpegKitConfig.getLastError
-                    onProgress?.invoke(0.0f)
-                    return@launch false
-                }
-            }
+        FFmpegKit.executeAsync(command) { session ->
+            val success = ReturnCode.isSuccess(session.returnCode)
+            onProgress(if (success) 1.0f else 0.0f)
+            onComplete(success)
         }
-        // Return placeholder - actual async
-        return false
     }
 
-    private fun buildFilterChain(filter: FilterPreset): String {
+    /** Builds the `-vf "..."` part of an FFmpeg command from a preset's parameters. */
+    fun buildFilterChain(filter: FilterPreset): String {
         val params = filter.parameters
-        val parts = mutableListOf<String>()
+        val vf = mutableListOf<String>()
 
-        // Build filter filter string based on parameters
-        // This is simplified - real FFmpeg filter syntax
-        parts.add("-vf")
+        val eq = mutableListOf<String>()
+        params["saturation"]?.let { eq.add("saturation=${it.coerceIn(0f, 3f)}") }
+        params["contrast"]?.let { eq.add("contrast=${it.coerceIn(0f, 2f)}") }
+        params["exposure"]?.let { eq.add("brightness=${(it * 0.5f).coerceIn(-1f, 1f)}") }
+        if (eq.isNotEmpty()) vf.add("eq=${eq.joinToString(":")}")
 
-        // Color correction filter using format=gray or colorbalance
-        // For simplicity, use curve/color commands
-        if (params.containsKey("saturation")) {
-            parts.add("saturation=${params["saturation"]}")
+        params["temperature"]?.let { temp ->
+            // Warm shifts toward red, cool toward blue.
+            vf.add("colorbalance=rs=${(temp * 0.1f).coerceIn(-1f, 1f)}:bs=${(-temp * 0.1f).coerceIn(-1f, 1f)}")
         }
-        if (params.containsKey("contrast")) {
-            parts.add("contrast=${params["contrast"]}")
-        }
-        if (params.containsKey("temperature") || params.containsKey("tint")) {
-            // Apply basic color temperature/tint
-            parts.add("colorbalance=")
-            // temperature affects midtones, tint affects hue
-        }
+        params["tint"]?.let { tint -> vf.add("colorbalance=gm=${tint.coerceIn(-1f, 1f)}") }
+        params["highlights"]?.let { vf.add("curves=all='0/0 0.5/0.5 1/${(1f + it * 0.2f).coerceIn(0f, 1f)}'") }
+        params["shadows"]?.let { vf.add("curves=all='0/${(it * 0.2f).coerceAtLeast(0f)} 0.5/0.5 1/1'") }
 
-        // Vintage effect
-        if (filter.category == FilterCategory.VINTAGE) {
-            parts.add("oldfilm")
-        }
-
-        // B&W
-        if (filter.category == FilterCategory.B&W) {
-            parts.add("format=gray")
+        when (filter.category) {
+            FilterCategory.VINTAGE -> vf.add("curves=vintage")
+            FilterCategory.BW -> vf.add("hue=s=0")
+            FilterCategory.PORTRAIT -> vf.add("unsharp=5:5:0.8")
+            FilterCategory.ACTION -> vf.add("unsharp=5:5:1.0")
+            else -> Unit
         }
 
-        parts.add(":") // filter output separator
-
-        parts.joinToString("")
+        return if (vf.isEmpty()) "" else "-vf \"${vf.joinToString(",")}\""
     }
 
     // Mode: Basic vs Advanced
@@ -335,13 +187,83 @@ class FilterManager(private val appContext: android.content.ApplicationContext) 
         val showProfessionalControls: Boolean = false
     )
 
-    var mode by remember { mutableStateOf(ModeState()) }
-
     companion object {
-        // Basic filter set (pre-downloaded, no internet needed)
-        val basicFilters: List<FilterPreset> get() = defaultCatalog
+        val DEFAULT_CATALOG: List<FilterPreset> = listOf(
+            FilterPreset(
+                name = "Vintage",
+                category = FilterCategory.VINTAGE,
+                description = "Classic vintage film look",
+                parameters = mapOf(
+                    "temperature" to 0.8f, "tint" to 0.1f, "exposure" to 0.1f,
+                    "contrast" to 1.1f, "highlights" to -0.2f, "shadows" to 0.3f
+                ),
+                sortKey = 1
+            ),
+            FilterPreset(
+                name = "Cinematic",
+                category = FilterCategory.COLOR,
+                description = "Cinematic color grading",
+                parameters = mapOf(
+                    "temperature" to -0.3f, "tint" to 0.0f, "exposure" to 0.0f,
+                    "contrast" to 1.2f, "highlights" to -0.3f, "shadows" to 0.2f,
+                    "saturation" to 0.9f
+                ),
+                sortKey = 2
+            ),
+            FilterPreset(
+                name = "Warm",
+                category = FilterCategory.LIGHT,
+                description = "Warm, sunny tones",
+                parameters = mapOf(
+                    "temperature" to 1.2f, "exposure" to 0.1f,
+                    "highlights" to -0.1f, "shadows" to 0.1f
+                ),
+                sortKey = 3
+            ),
+            FilterPreset(
+                name = "Cool",
+                category = FilterCategory.LIGHT,
+                description = "Cool, blue tones",
+                parameters = mapOf("temperature" to -1.2f, "exposure" to 0.0f, "shadows" to -0.1f),
+                sortKey = 4
+            ),
+            FilterPreset(
+                name = "High Contrast",
+                category = FilterCategory.COLOR,
+                description = "High contrast, punchy look",
+                parameters = mapOf(
+                    "contrast" to 1.5f, "highlights" to -0.4f,
+                    "shadows" to 0.3f, "saturation" to 1.1f
+                ),
+                sortKey = 5
+            ),
+            FilterPreset(
+                name = "BW Classic",
+                category = FilterCategory.BW,
+                description = "Classic black and white",
+                parameters = mapOf("contrast" to 1.2f, "saturation" to 0.0f),
+                sortKey = 6
+            ),
+            FilterPreset(
+                name = "Vibrant",
+                category = FilterCategory.COLOR,
+                description = "Vibrant, saturated colors",
+                parameters = mapOf("saturation" to 1.5f, "contrast" to 1.1f),
+                sortKey = 7
+            ),
+            FilterPreset(
+                name = "Matte",
+                category = FilterCategory.OVERLAY,
+                description = "Matte finish, muted colors",
+                parameters = mapOf("contrast" to 0.9f, "saturation" to 0.8f),
+                sortKey = 8
+            )
+        )
 
-        // Advanced filter set (includes downloadable + custom)
-        val advancedFilters: List<FilterPreset> get() = defaultCatalog
+        // Basic filter set (bundled, no internet needed)
+        val basicFilters: List<FilterPreset> get() = DEFAULT_CATALOG
+
+        // Advanced filter set (downloaded presets are added to this at runtime)
+        val advancedFilters: List<FilterPreset> get() = DEFAULT_CATALOG
     }
 }

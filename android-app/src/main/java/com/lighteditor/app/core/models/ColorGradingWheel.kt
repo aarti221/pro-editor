@@ -24,4 +24,4 @@ enum class ColorGradingCategory {
     SATURATION, // Saturation adjustment
     TEMPERATURE, // Temperature (warm/cool)
     TINT        // Tint (green/magenta)
-)
+}

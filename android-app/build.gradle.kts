@@ -66,7 +66,6 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-transformer:1.4.1")
     implementation("androidx.media3:media3-session:1.4.1")
-    implementation("androidx.media3:media3-datasource-http:1.4.1")
 
     // FFmpegKit for advanced video operations.
     // Arthenica retired FFmpegKit (removed from Maven Central 2025); this is the

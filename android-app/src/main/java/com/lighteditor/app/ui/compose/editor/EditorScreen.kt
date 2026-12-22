@@ -53,6 +53,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -75,7 +76,7 @@ import kotlin.math.roundToInt
 @Composable
 fun EditorScreen(
     viewModel: VideoEditorViewModel = provideLightEditorComponent().viewModel,
-    navController: NavController = rememberNavController()
+    navController: NavHostController = rememberNavController()
 ) {
     val uiState by viewModel.uiState.collectAsState(initial = VideoEditorViewModel.UiState.INITIAL)
     val project by viewModel.project.collectAsState(initial = Project())

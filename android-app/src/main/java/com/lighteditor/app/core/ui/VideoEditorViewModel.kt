@@ -13,7 +13,6 @@ import com.lighteditor.app.core.FilterManager
 import com.lighteditor.app.core.models.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.launch
 import java.io.File
 import java.time.Duration
@@ -50,24 +49,24 @@ class VideoEditorViewModel(
     }
 
     private val _uiState = MutableStateFlow(UiState.INITIAL)
-    val uiState: Flow<UiState> = _uiState.asFlow()
+    val uiState: Flow<UiState> = _uiState
 
     // ---------------- Project / timeline ----------------
 
     private val _project = MutableStateFlow(Project())
-    val project: Flow<Project> = _project.asFlow()
+    val project: Flow<Project> = _project
 
     private val _selectedClipId = MutableStateFlow<String?>(null)
-    val selectedClipId: Flow<String?> = _selectedClipId.asFlow()
+    val selectedClipId: Flow<String?> = _selectedClipId
 
     private val _importedUri = MutableStateFlow<android.net.Uri?>(null)
-    val importedUri: Flow<android.net.Uri?> = _importedUri.asFlow()
+    val importedUri: Flow<android.net.Uri?> = _importedUri
 
     private val _trimOperations = MutableStateFlow<Map<String, Pair<Duration, Duration>>>(emptyMap())
-    val trimOperations: Flow<Map<String, Pair<Duration, Duration>>> = _trimOperations.asFlow()
+    val trimOperations: Flow<Map<String, Pair<Duration, Duration>>> = _trimOperations
 
     private val _keyframeOperations = MutableStateFlow<Map<String, List<Keyframe>>>(emptyMap())
-    val keyframeOperations: Flow<Map<String, List<Keyframe>>> = _keyframeOperations.asFlow()
+    val keyframeOperations: Flow<Map<String, List<Keyframe>>> = _keyframeOperations
 
     // ---------------- Effect presets ----------------
 
@@ -78,9 +77,9 @@ class VideoEditorViewModel(
             ChromaKeyPreset(name = "Red Screen", color = 0xFF0000, tolerance = 0.45f)
         )
     )
-    val chromaKeyPresets: Flow<List<ChromaKeyPreset>> = _chromaKeyPresets.asFlow()
+    val chromaKeyPresets: Flow<List<ChromaKeyPreset>> = _chromaKeyPresets
     private val _activeChromaKey = MutableStateFlow<ChromaKeyPreset?>(null)
-    val activeChromaKey: Flow<ChromaKeyPreset?> = _activeChromaKey.asFlow()
+    val activeChromaKey: Flow<ChromaKeyPreset?> = _activeChromaKey
 
     private val _trackingPresets = MutableStateFlow(
         listOf(
@@ -89,9 +88,9 @@ class VideoEditorViewModel(
             TrackingPreset(name = "Motion Track", trackType = TrackType.MOTION)
         )
     )
-    val trackingPresets: Flow<List<TrackingPreset>> = _trackingPresets.asFlow()
+    val trackingPresets: Flow<List<TrackingPreset>> = _trackingPresets
     private val _activeTracking = MutableStateFlow<TrackingPreset?>(null)
-    val activeTracking: Flow<TrackingPreset?> = _activeTracking.asFlow()
+    val activeTracking: Flow<TrackingPreset?> = _activeTracking
 
     private val _speedCurves = MutableStateFlow(
         mapOf(
@@ -117,9 +116,9 @@ class VideoEditorViewModel(
             )
         )
     )
-    val speedCurves: Flow<Map<String, SpeedCurve>> = _speedCurves.asFlow()
+    val speedCurves: Flow<Map<String, SpeedCurve>> = _speedCurves
     private val _activeSpeedCurve = MutableStateFlow<SpeedCurve?>(null)
-    val activeSpeedCurve: Flow<SpeedCurve?> = _activeSpeedCurve.asFlow()
+    val activeSpeedCurve: Flow<SpeedCurve?> = _activeSpeedCurve
 
     private val _colorGradingWheels = MutableStateFlow(
         mapOf(
@@ -131,9 +130,9 @@ class VideoEditorViewModel(
             "tint" to ColorGradingWheel(name = "Tint", category = ColorGradingCategory.TINT)
         )
     )
-    val colorGradingWheels: Flow<Map<String, ColorGradingWheel>> = _colorGradingWheels.asFlow()
+    val colorGradingWheels: Flow<Map<String, ColorGradingWheel>> = _colorGradingWheels
     private val _activeColorGrading = MutableStateFlow<ColorGradingWheel?>(null)
-    val activeColorGrading: Flow<ColorGradingWheel?> = _activeColorGrading.asFlow()
+    val activeColorGrading: Flow<ColorGradingWheel?> = _activeColorGrading
 
     private val _audioEffects = MutableStateFlow(
         mapOf(
@@ -163,9 +162,9 @@ class VideoEditorViewModel(
             )
         )
     )
-    val audioEffects: Flow<Map<String, AudioEffectPreset>> = _audioEffects.asFlow()
+    val audioEffects: Flow<Map<String, AudioEffectPreset>> = _audioEffects
     private val _activeAudioEffect = MutableStateFlow<AudioEffectPreset?>(null)
-    val activeAudioEffect: Flow<AudioEffectPreset?> = _activeAudioEffect.asFlow()
+    val activeAudioEffect: Flow<AudioEffectPreset?> = _activeAudioEffect
 
     private val _stabilizationPresets = MutableStateFlow(
         listOf(
@@ -174,9 +173,9 @@ class VideoEditorViewModel(
             StabilizationPreset(name = "Object Stabilization", stabilizationType = StabilizationType.OBJECT, smoothness = 70.0f)
         )
     )
-    val stabilizationPresets: Flow<List<StabilizationPreset>> = _stabilizationPresets.asFlow()
+    val stabilizationPresets: Flow<List<StabilizationPreset>> = _stabilizationPresets
     private val _activeStabilization = MutableStateFlow<StabilizationPreset?>(null)
-    val activeStabilization: Flow<StabilizationPreset?> = _activeStabilization.asFlow()
+    val activeStabilization: Flow<StabilizationPreset?> = _activeStabilization
 
     private val _pipPresets = MutableStateFlow(
         mapOf(
@@ -185,9 +184,9 @@ class VideoEditorViewModel(
             "corner-br" to PipPreset(name = "Bottom-Right Corner", position = Pair(0.9f, 0.9f), scale = 0.4f, opacity = 0.9f)
         )
     )
-    val pipPresets: Flow<Map<String, PipPreset>> = _pipPresets.asFlow()
+    val pipPresets: Flow<Map<String, PipPreset>> = _pipPresets
     private val _activePip = MutableStateFlow<PipPreset?>(null)
-    val activePip: Flow<PipPreset?> = _activePip.asFlow()
+    val activePip: Flow<PipPreset?> = _activePip
 
     private val _lutPresets = MutableStateFlow(
         mapOf(
@@ -199,28 +198,28 @@ class VideoEditorViewModel(
             "log" to LutPreset(name = "Log to Rec.709", category = LutCategory.LOG, sortKey = 6)
         )
     )
-    val lutPresets: Flow<Map<String, LutPreset>> = _lutPresets.asFlow()
+    val lutPresets: Flow<Map<String, LutPreset>> = _lutPresets
     private val _activeLut = MutableStateFlow<LutPreset?>(null)
-    val activeLut: Flow<LutPreset?> = _activeLut.asFlow()
+    val activeLut: Flow<LutPreset?> = _activeLut
 
     // ---------------- Filters ----------------
 
     private val filterManager = FilterManager(applicationContext)
     val filterPresets: List<FilterPreset> = filterManager.defaultCatalog
     private val _downloadedFilters = MutableStateFlow<List<FilterPreset>>(emptyList())
-    val downloadedFilters: Flow<List<FilterPreset>> = _downloadedFilters.asFlow()
+    val downloadedFilters: Flow<List<FilterPreset>> = _downloadedFilters
     private val _isDownloading = MutableStateFlow(false)
-    val isDownloading: Flow<Boolean> = _isDownloading.asFlow()
+    val isDownloading: Flow<Boolean> = _isDownloading
     private val _downloadProgress = MutableStateFlow(0f)
-    val downloadProgress: Flow<Float> = _downloadProgress.asFlow()
+    val downloadProgress: Flow<Float> = _downloadProgress
 
     private val _mode = MutableStateFlow(FilterManager.ModeState())
-    val mode: Flow<FilterManager.ModeState> = _mode.asFlow()
+    val mode: Flow<FilterManager.ModeState> = _mode
 
     // ---------------- Export settings ----------------
 
     private val _exportSettings = MutableStateFlow(ExportSettings.DEFAULT_1080P60)
-    val exportSettings: Flow<ExportSettings> = _exportSettings.asFlow()
+    val exportSettings: Flow<ExportSettings> = _exportSettings
 
     // ---------------- Import ----------------
 

@@ -14,8 +14,8 @@ import com.lighteditor.app.core.models.Clip
 import com.lighteditor.app.core.models.Track
 import com.lighteditor.app.core.ui.VideoEditorViewModel
 import com.lighteditor.app.di.provideLightEditorComponent
-import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHostController
 
 @Composable
@@ -66,6 +66,23 @@ fun EditorScreen(
                                     contentDescription = "Transitions"
                                 )
                             }
+                            Button(onClick = {
+                                // Navigate to text overlay screen if a clip is selected
+                                if (selectedClipId != null) {
+                                    navController.navigate("text-overlay")
+                                } else {
+                                    Toast.makeText(
+                                        applicationContext!!,
+                                        "Select a clip first",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }) {
+                                Icon(
+                                    imageVector = Icons.Text,
+                                    contentDescription = "Text"
+                                )
+                            }
                             Button(onClick = { viewModel.showingExportDialog = true }) {
                                 Icon(
                                     imageVector = Icons.Export,
@@ -114,6 +131,20 @@ fun EditorScreen(
                             // Return to editor
                             navController.popBackStack()
                         }
+                    )
+                }
+
+                // Text overlay screen
+                composable("text-overlay") {
+                    // Find the selected clip
+                    val selectedClip = selectedClipId?.let { id ->
+                        project.tracks.flatMap { it.clips.filter { it.id == id } }.firstOrNull()
+                    } ?: clip
+
+                    TextOverlayScreen(
+                        viewModel = viewModel,
+                        navController = navController,
+                        clip = selectedClip
                     )
                 }
             }

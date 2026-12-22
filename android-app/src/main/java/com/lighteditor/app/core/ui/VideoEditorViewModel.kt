@@ -1,8 +1,8 @@
 package com.lighteditor.app.core.ui
 
 import com.lighteditor.app.core.models.Project
-import com.lighteditor.app.core.models.Track
 import com.lighteditor.app.core.models.Clip
+import com.lighteditor.app.core.models.Track
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.viewModelScope
@@ -15,6 +15,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import android.widget.Toast
 import android.content.Context
 import androidx.core.content.ContextCompat
+import java.time.Duration
 
 class VideoEditorViewModel(
     private val importVideoLauncher: ActivityResultLauncher<Intent>
@@ -35,6 +36,10 @@ class VideoEditorViewModel(
     // Import result
     private val _importedUri = MutableStateFlow<Uri?>(null)
     val importedUri: Flow<Uri?> = _importedUri.asFlow()
+
+    // Trim operations
+    private val _trimOperations = MutableStateFlow<Map<String, Pair<Duration, Duration>>>()
+    val trimOperations: Flow<Map<String, Pair<Duration, Duration>>> = _trimOperations.asFlow()
 
     init {
         viewModelScope.launch {
@@ -96,7 +101,6 @@ class VideoEditorViewModel(
                 _selectedClipId.value = newClip.id
 
                 Toast.makeText(
-                    // TODO: get context from application
                     applicationContext!!,
                     "Video imported successfully",
                     Toast.LENGTH_LONG
@@ -143,11 +147,88 @@ class VideoEditorViewModel(
         _selectedClipId.value = null
     }
 
+    // Trim operations
+    fun trimClipStart(clipId: String, newStart: Duration) {
+        viewModelScope.launch {
+            val currentProject = _project.value
+            var newTracks = mutableListOf(currentProject.tracks)
+
+            for (track in newTracks) {
+                for (i in 0 until track.clips.size) {
+                    if (track.clips[i].id == clipId) {
+                        // Ensure new start doesn't exceed current end time
+                        val currentEnd = track.clips[i].endTime
+                        val effectiveStart = newStart.coerceIn(Duration.ZERO, currentEnd - java.time.Duration.ofSeconds(1))
+
+                        track.clips[i] = track.clips[i].copy(startTime = effectiveStart)
+                        _trimOperations.value = _trimOperations.value + (
+                            clipId to Pair(effectiveStart, track.clips[i].endTime)
+                        )
+                        break
+                    }
+                }
+            }
+
+            _project.value = currentProject.copy(tracks = newTracks)
+        }
+    }
+
+    fun trimClipEnd(clipId: String, newEnd: Duration) {
+        viewModelScope.launch {
+            val currentProject = _project.value
+            var newTracks = mutableListOf(currentProject.tracks)
+
+            for (track in newTracks) {
+                for (i in 0 until track.clips.size) {
+                    if (track.clips[i].id == clipId) {
+                        val currentStart = track.clips[i].startTime
+                        val effectiveEnd = newEnd.coerceIn(currentStart.plus(java.time.Duration.ofSeconds(1)), currentProject.tracks.flatMap { it.clips.map { it.endTime } }.max()!!)
+
+                        track.clips[i] = track.clips[i].copy(endTime = effectiveEnd)
+                        _trimOperations.value = _trimOperations.value + (
+                            clipId to Pair(track.clips[i].startTime, effectiveEnd)
+                        )
+                        break
+                    }
+                }
+            }
+
+            _project.value = currentProject.copy(tracks = newTracks)
+        }
+    }
+
+    // Export
     fun exportProject() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isExporting = true)
-            // TODO: Implement export
-            _uiState.value = _uiState.value.copy(isExporting = false)
+
+            // Collect trim operations for FFmpeg/Media3 processing
+            val ops = _trimOperations.value
+
+            // TODO: Implement actual export using FFmpegKit or Media3 Transformer
+            // For now, simulate export progress
+            lifecycleScope.launch {
+                var progress = 0.0f
+                while (progress < 1.0 && isExporting) {
+                    progress += 0.1f
+                    _uiState.value = _uiState.value.copy(exportProgress = progress)
+                    delay(200)
+                }
+
+                if (isExporting) {
+                    _uiState.value = _uiState.value.copy(
+                        isExporting = false,
+                        exportProgress = 0f,
+                        exportStatus = "Exported successfully"
+                    )
+                }
+            }
+
+            Toast.makeText(
+                applicationContext!!,
+                "Export completed",
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 

@@ -39,6 +39,12 @@ class VideoEditorViewModel(
     private val _trimOperations = MutableStateFlow<Map<String, Pair<Duration, Duration>>>()
     val trimOperations: Flow<Map<String, Pair<Duration, Duration>>> = _trimOperations.asFlow()
 
+    // Audio mixing state
+    private val _audioMixLevel = MutableStateOf<Float>(1.0f)
+    val audioMixLevel: Flow<Float> = _audioMixLevel.asFlow()
+    private val _backgroundAudioPath = MutableStateFlow<String?>(null)
+    val backgroundAudioPath: Flow<String?> = _backgroundAudioPath.asFlow()
+
     init {
         viewModelScope.launch {
             _project.value = Project()
@@ -155,12 +161,10 @@ class VideoEditorViewModel(
             for (track in newTracks) {
                 for (i in 0 until track.clips.size) {
                     if (track.clips[i].id == clipId) {
-                        // Ensure new start doesn't exceed current end time minus 1 second minimum
                         val currentEnd = track.clips[i].endTime
                         val effectiveStart = newStart.coerceIn(Duration.ZERO, currentEnd - java.time.Duration.ofSeconds(1))
 
                         track.clips[i] = track.clips[i].copy(startTime = effectiveStart)
-                        // Update trim operations map
                         val currentOps = _trimOperations.value or emptyMap()
                         _trimOperations.value = currentOps + (clipId to Pair(effectiveStart, track.clips[i].endTime))
                         break
@@ -181,12 +185,10 @@ class VideoEditorViewModel(
                 for (i in 0 until track.clips.size) {
                     if (track.clips[i].id == clipId) {
                         val currentStart = track.clips[i].startTime
-                        // Ensure new end is at least 1 second after start
                         val effectiveEnd = newEnd.coerceIn(currentStart.plus(java.time.Duration.ofSeconds(1)), 
                             _project.value.tracks.flatMap { it.clips.map { it.endTime } }.max()!!)
 
                         track.clips[i] = track.clips[i].copy(endTime = effectiveEnd)
-                        // Update trim operations map
                         val currentOps = _trimOperations.value or emptyMap()
                         _trimOperations.value = currentOps + (clipId to Pair(track.clips[i].startTime, effectiveEnd))
                         break
@@ -196,6 +198,35 @@ class VideoEditorViewModel(
 
             _project.value = currentProject.copy(tracks = newTracks)
         }
+    }
+
+    // Audio: set volume for a specific clip
+    fun setClipVolume(clipId: String, volume: Float) {
+        viewModelScope.launch {
+            val currentProject = _project.value
+            var newTracks = mutableListOf(currentProject.tracks)
+
+            for (track in newTracks) {
+                for (i in 0 until track.clips.size) {
+                    if (track.clips[i].id == clipId) {
+                        track.clips[i] = track.clips[i].copy(volume = volume.coerceIn(0f, 2f))
+                        break
+                    }
+                }
+            }
+
+            _project.value = currentProject.copy(tracks = newTracks)
+        }
+    }
+
+    // Audio: set background music volume
+    fun setBackgroundAudioVolume(volume: Float) {
+        _audioMixLevel.value = volume.coerceIn(0f, 2f)
+    }
+
+    // Audio: set background audio file path
+    fun setBackgroundAudioPath(path: String?) {
+        _backgroundAudioPath.value = path
     }
 
     // Export project using FFmpegKit
@@ -243,16 +274,19 @@ class VideoEditorViewModel(
             val outputFile = java.io.File(outputDir, "light-editor-output.mp4")
 
             // Build FFmpeg command based on trim operations
-            // For a single clip with trim: -ss (start) -to (end) -i input -c copy output
             val startTime = ops[firstClip.id]?.first ?: java.time.Duration.ZERO
             val endTime = ops[firstClip.id]?.second ?: firstClip.endTime
 
-            // Convert Duration to FFmpeg timestamp format
             val startTimestamp = durationToFfmpegTimestamp(startTime)
             val endTimestamp = durationToFfmpegTimestamp(endTime)
 
-            // FFmpeg command: trim the video
-            val command = "-ss $startTimestamp -i \"$inputFile\" -ss $endTimestamp -t ${calculateDuration(startTime, endTime)} -c copy \"${outputFile.absolutePath}\""
+            // Calculate trimmed duration
+            val duration = calculateDuration(startTime, endTime)
+
+            // FFmpeg command: trim the video with audio
+            // -ss start -i input -t duration -c copy -vol volume output
+            val volumeFilter = firstClip.volume.coerceIn(0f, 2f) * 100  // FFmpeg volume is 0-10000, default 10000
+            val command = "-ss $startTimestamp -i \"$inputFile\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
 
             FFmpegKit.run(command) { returnCode ->
                 if (returnCode == 0) {

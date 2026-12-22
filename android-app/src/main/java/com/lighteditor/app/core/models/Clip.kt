@@ -12,5 +12,6 @@ data class Clip(
     var isTrimming: Boolean = false,
     var speed: Float = 1.0f,
     var isReversed: Boolean = false,
-    var volume: Float = 1.0f
+    var volume: Float = 1.0f,  // Added: audio volume control
+    val isAudioOnly: Boolean = false  // Added: flag for audio-only clips
 )

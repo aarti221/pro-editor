@@ -129,6 +129,39 @@ open class VideoEditorViewModel(
     private val _mode = MutableStateFlow(FilterManager.ModeState())
     val mode: Flow<FilterManager.ModeState> = _mode.asFlow()
 
+    // Export settings: resolution / fps / bitrate / codec / optical flow
+    private val _exportSettings = MutableStateFlow(ExportSettings.DEFAULT_1080P60)
+    val exportSettings: Flow<ExportSettings> = _exportSettings.asFlow()
+
+    fun updateExportSettings(transform: (ExportSettings) -> ExportSettings) {
+        _exportSettings.value = transform(_exportSettings.value)
+    }
+
+    fun setExportResolution(resolution: ExportResolution) =
+        updateExportSettings { it.copy(resolution = resolution) }
+
+    fun setExportOrientation(orientation: ExportOrientation) =
+        updateExportSettings { it.copy(orientation = orientation) }
+
+    fun setExportFrameRate(frameRate: ExportFrameRate) =
+        updateExportSettings { it.copy(frameRate = frameRate) }
+
+    fun setExportCodec(codec: VideoCodec) =
+        updateExportSettings { it.copy(codec = codec) }
+
+    fun setExportBitDepth(bitDepth: BitDepth) =
+        updateExportSettings { it.copy(bitDepth = bitDepth) }
+
+    fun setExportBitrate(mode: BitrateMode, mbps: Int, crf: Int) =
+        updateExportSettings { it.copy(bitrateMode = mode, bitrateMbps = mbps.coerceIn(1, 500), crf = crf.coerceIn(0, 51)) }
+
+    fun setOpticalFlow(mode: OpticalFlowMode, slowMotionFactor: Float = 1.0f) =
+        updateExportSettings { it.copy(opticalFlow = mode, slowMotionFactor = slowMotionFactor.coerceIn(0.05f, 8f)) }
+
+    fun applyExportPreset(presetName: String) {
+        ExportSettings.PRESETS[presetName]?.let { _exportSettings.value = it }
+    }
+
     init {
         viewModelScope.launch {
             _project.value = Project()
@@ -698,15 +731,24 @@ open class VideoEditorViewModel(
             val endTimestamp = durationToFfmpegTimestamp(endTime)
             val duration = calculateDuration(startTime, endTime)
 
-            val volumeFilter = firstClip.volume.coerceIn(0f, 2f) * 100
-
-            // Platform-specific export will be implemented in subclasses
-            // This common implementation just copies the video with volume
+            // Full re-encode at the selected resolution/fps/bitrate/codec, with
+            // optional optical-flow interpolation and slow-motion (see ExportSettings).
+            val settings = _exportSettings.value
             val outputDir = File(applicationContext.externalFilesDir(null))
             outputDir.mkdirs()
-            val outputFile = File(outputDir, "light-editor-output.mp4")
+            val outputFile = File(
+                outputDir,
+                "light-editor-${settings.outWidth}x${settings.outHeight}${settings.frameRate.fps}.${settings.fileExtension}"
+            )
 
-            val command = "-i \"${inputFile}\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
+            val command = buildExportCommand(
+                inputPath = inputFile,
+                outputPath = outputFile.absolutePath,
+                startSec = startTime.inWholeSeconds,
+                durationSec = duration,
+                volume = firstClip.volume.coerceIn(0f, 2f),
+                s = settings
+            )
 
             FFmpegKit.run(command) { returnCode ->
                 if (returnCode == 0) {

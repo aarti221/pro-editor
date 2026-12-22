@@ -19,5 +19,6 @@ data class Clip(
     val chromaKey: ChromaKeyPreset? = null,
     val tracking: TrackingPreset? = null,
     val speedCurve: SpeedCurve? = null,
-    val colorGrading: ColorGradingWheel? = null
+    val colorGrading: ColorGradingWheel? = null,
+    val audioEffects: MutableList<AudioEffectPreset> = mutableListOf()
 )

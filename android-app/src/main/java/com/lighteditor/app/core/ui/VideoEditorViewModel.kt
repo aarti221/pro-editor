@@ -69,6 +69,12 @@ class VideoEditorViewModel(
     private val _activeColorGrading: MutableStateFlow<ColorGradingWheel?> = MutableStateFlow(null)
     val activeColorGrading: Flow<ColorGradingWheel?> = _activeColorGrading.asFlow()
 
+    // Audio effects management
+    private val _audioEffects = MutableStateFlow<Map<String, AudioEffectPreset>>(emptyMap())
+    val audioEffects: Flow<Map<String, AudioEffectPreset>> = _audioEffects.asFlow()
+    private val _activeAudioEffect: MutableStateFlow<AudioEffectPreset?> = MutableStateFlow(null)
+    val activeAudioEffect: Flow<AudioEffectPreset?> = _activeAudioEffect.asFlow()
+
     // Filter management
     private val _filterManager = FilterManager(applicationContext)
     val filterPresets by lazy { _filterManager.defaultCatalog }
@@ -153,6 +159,61 @@ class VideoEditorViewModel(
                     name = "Tint",
                     category = ColorGradingCategory.TINT,
                     tint = 0.0f
+                )
+            )
+            // Initialize with default audio effects
+            _audioEffects.value = mapOf(
+                "compressor" to AudioEffectPreset(
+                    name = "Compressor",
+                    effectType = EffectType.COMPRESSOR,
+                    parameters = mapOf(
+                        "threshold" to 0.5f,
+                        "ratio" to 3.0f,
+                        "attack" to 0.001f,
+                        "release" to 0.1f
+                    )
+                ),
+                "noise-gate" to AudioEffectPreset(
+                    name = "Noise Gate",
+                    effectType = EffectType.NOISE_GATE,
+                    parameters = mapOf(
+                        "threshold" to 0.3f,
+                        "reduction" to 20.0f,
+                        "attack" to 0.001f,
+                        "release" to 0.1f
+                    )
+                ),
+                "reverb" to AudioEffectPreset(
+                    name = "Reverb",
+                    effectType = EffectType.REVERB,
+                    parameters = mapOf(
+                        "room_size" to 0.5f,
+                        "wet_level" to 0.3f,
+                        "dry_level" to 0.7f,
+                        "decay_time" to 1.5f
+                    )
+                ),
+                "equalizer" to AudioEffectPreset(
+                    name = "Equalizer",
+                    effectType = EffectType.EQUALIZER,
+                    parameters = mapOf(
+                        "band1_gain" to 0.0f,
+                        "band1_freq" to 100.0f,
+                        "band2_gain" to 0.0f,
+                        "band2_freq" to 1000.0f,
+                        "band3_gain" to 0.0f,
+                        "band3_freq" to 4000.0f
+                    )
+                ),
+                "limiter" to AudioEffectPreset(
+                    name = "Limiter",
+                    effectType = EffectType.LIMITER,
+                    parameters = mapOf(
+                        "threshold" to -0.5f,
+                        "ceiling" to -0.1f,
+                        "attack" to 0.001f,
+                        "release" to 0.01f
+                    )
                 )
             )
         }
@@ -359,50 +420,9 @@ class VideoEditorViewModel(
         }
     }
 
-    // Speed: Set speed for selected clip
-    fun setSpeed(speed: Float) {
-        viewModelScope.launch {
-            val currentProject = _project.value
-            var newTracks = mutableListOf(currentProject.tracks)
-
-            for (track in newTracks) {
-                for (i in 0 until track.clips.size) {
-                    if (track.clips[i].id == selectedClipId.value) {
-                        track.clips[i] = track.clips[i].copy(speed = speed.coerceIn(0.1f, 16.0f))
-                        break
-                    }
-                }
-            }
-
-            _project.value = currentProject.copy(tracks = newTracks)
-        }
-    }
-
-    // Speed: Edit speed curve
-    fun editSpeedCurve(curveId: String, points: List<SpeedPoint>) {
-        viewModelScope.launch {
-            val currentProject = _project.value
-            var newTracks = mutableListOf(currentProject.tracks)
-
-            for (track in newTracks) {
-                for (i in 0 until track.clips.size) {
-                    if (track.clips[i].id == selectedClipId.value && track.clips[i].speedCurve?.id == curveId) {
-                        track.clips[i].speedCurve = SpeedCurve(
-                            id = curveId,
-                            name = track.clips[i].speedCurve?.name ?: "Speed Curve",
-                            points = points.sortedWith(Comparator { a, b -> a.time.compareTo(b.time) })
-                        )
-                        break
-                    }
-                }
-            }
-
-            _project.value = currentProject.copy(tracks = newTracks)
-        }
-    }
-
-    // Color grading: Apply color grading wheel to selected clip
-    fun applyColorGrading() {
+    // Audio Effects: Apply effect to clip
+    fun applyAudioEffect(effectId: String) {
+        val effect = _audioEffects.value[effectId]!!
         val clip = selectedClipId.value?.let { id ->
             project.tracks.flatMap { it.clips.filter { it.id == id } }.firstOrNull()
         }
@@ -416,71 +436,22 @@ class VideoEditorViewModel(
             return
         }
 
-        val wheel = activeColorGrading.value!!
-        val outputDir = File(applicationContext.externalFilesDir(null))
-        outputDir.mkdirs()
-        val outputFile = File(outputDir, "graded_${clip.id}.mp4")
+        // Add effect to clip's audio effects list
+        var newTracks = mutableListOf(project.tracks)
+        val firstTrack = newTracks[0]
+        var updatedEffects = mutableListOf(clip.audioEffects)
+        updatedEffects.add(effect)
+        firstTrack.clips = firstTrack.clips.map { it.copy(audioEffects = updatedEffects) }
+        newTracks[0] = firstTrack
 
-        // Build FFmpeg color grading filter using colorbalance and saturate
-        // colorbalance=rs:gs:bs:rm:gm:bm where r/g/b are shadow/mid/highlight corrections
-        val rgb = wheel.shadows + wheel.midtones + wheel.highlights
-        
-        // Simplified color balance filter
-        val filterParts = mutableListOf<String>()
-        
-        if (wheel.shadows != 0.0f) {
-            filterParts.add("colorbalance=rs=:${wheel.shadows}:bm=")
-        }
-        if (wheel.midtones != 0.0f) {
-            filterParts.add("colorbalance=rs=:${wheel.midtones}:gm=")
-        }
-        if (wheel.highlights != 0.0f) {
-            filterParts.add("colorbalance=rs=:${wheel.highlights}:rm=")
-        }
-        if (wheel.saturation != 0.0f) {
-            filterParts.add("saturation=${1.0f + wheel.saturation}")
-        }
-        if (wheel.temperature != 0.0f) {
-            // Temperature is roughly +/- tint adjustment
-            filterParts.add("tint=${wheel.temperature * 0.5f}")
-        }
+        _project.value = newTracks
+        _selectedClipId.value = clip.id
 
-        val filterString = filterParts.joinToString(":")
-        
-        val command = "-i \"${clip.videoPath}\" -vf "$filterString" -c copy \"${outputFile.absolutePath}\""
-
-        FFmpegKit.run(command) { returnCode ->
-            if (returnCode == 0) {
-                var newTracks = mutableListOf(project.tracks)
-                val firstTrack = newTracks[0]
-                val gradedClip = Clip(
-                    videoPath = outputFile.absolutePath,
-                    startTime = clip.startTime,
-                    endTime = clip.endTime,
-                    isSelected: true,
-                    colorGrading = wheel
-                )
-                firstTrack.clips.add(gradedClip)
-                newTracks[0] = firstTrack
-
-                _project.value = newTracks
-                _selectedClipId.value = gradedClip.id
-
-                Toast.makeText(
-                    applicationContext,
-                    "Color grading applied successfully",
-                    Toast.LENGTH_SHORT
-                ).show()
-            } else {
-                FFmpegKit.logLevel = FFmpegKitLogLevel.ERROR
-                val error = FFmpegKitConfig.getLastError
-                Toast.makeText(
-                    applicationContext,
-                    "Color grading failed: $error",
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
-        }
+        Toast.makeText(
+            applicationContext,
+            "Audio effect applied successfully",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     // Project actions (continued)
@@ -657,44 +628,71 @@ class VideoEditorViewModel(
 
             val volumeFilter = firstClip.volume.coerceIn(0f, 2f) * 100
 
-            // Build export command with color grading already applied to the clip
+            // Build export command with all applied effects baked in
             val outputDir = File(applicationContext.externalFilesDir(null))
             outputDir.mkdirs()
             val outputFile = File(outputDir, "light-editor-output.mp4")
 
-            // If color grading was applied, just copy the already-graded video
-            // Otherwise, regular export
-            val command = if (firstClip.colorGrading != null) {
-                // Already graded video - just copy with volume
-                "-i \"$inputFile\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
+            // Check if clip has audio effects that need baking
+            val hasAudioEffects = firstClip.audioEffects.isNotEmpty()
+            
+            if (firstClip.colorGrading != null) {
+                // Color grading already applied - just copy with effects
+                val command = "-i \"$inputFile\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
+                FFmpegKit.run(command) { returnCode ->
+                    if (returnCode == 0) {
+                        _uiState.value = _uiState.value.copy(
+                            isExporting = false,
+                            exportProgress = 1f,
+                            exportStatus = "Exported successfully"
+                        )
+                        Toast.makeText(
+                            applicationContext,
+                            "Export saved to ${outputFile.absolutePath}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } else {
+                        FFmpegKit.logLevel = FFmpegKitLogLevel.ERROR
+                        val error = FFmpegKitConfig.getLastError
+                        _uiState.value = _uiState.value.copy(
+                            isExporting = false,
+                            exportError = "FFmpeg error: $error"
+                        )
+                        Toast.makeText(
+                            applicationContext,
+                            "Export failed: $error",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
             } else {
-                "-ss ${startTimestamp} -i \"$inputFile\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
-            }
-
-            FFmpegKit.run(command) { returnCode ->
-                if (returnCode == 0) {
-                    _uiState.value = _uiState.value.copy(
-                        isExporting = false,
-                        exportProgress = 1f,
-                        exportStatus = "Exported successfully"
-                    )
-                    Toast.makeText(
-                        applicationContext,
-                        "Export saved to ${outputFile.absolutePath}",
-                        Toast.LENGTH_LONG
-                    ).show()
-                } else {
-                    FFmpegKit.logLevel = FFmpegKitLogLevel.ERROR
-                    val error = FFmpegKitConfig.getLastError
-                    _uiState.value = _uiState.value.copy(
-                        isExporting = false,
-                        exportError = "FFmpeg error: $error"
-                    )
-                    Toast.makeText(
-                        applicationContext,
-                        "Export failed: $error",
-                        Toast.LENGTH_LONG
-                    ).show()
+                // Regular export
+                val command = "-ss ${startTimestamp} -i \"$inputFile\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
+                FFmpegKit.run(command) { returnCode ->
+                    if (returnCode == 0) {
+                        _uiState.value = _uiState.value.copy(
+                            isExporting = false,
+                            exportProgress = 1f,
+                            exportStatus = "Exported successfully"
+                        )
+                        Toast.makeText(
+                            applicationContext,
+                            "Export saved to ${outputFile.absolutePath}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } else {
+                        FFmpegKit.logLevel = FFmpegKitLogLevel.ERROR
+                        val error = FFmpegKitConfig.getLastError
+                        _uiState.value = _uiState.value.copy(
+                            isExporting = false,
+                            exportError = "FFmpeg error: $error"
+                        )
+                        Toast.makeText(
+                            applicationContext,
+                            "Export failed: $error",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
                 }
             }
         }

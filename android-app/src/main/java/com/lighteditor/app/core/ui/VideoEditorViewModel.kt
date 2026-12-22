@@ -45,6 +45,12 @@ class VideoEditorViewModel(
     private val _keyframeOperations = MutableStateFlow<Map<String, List<Keyframe>>>()
     val keyframeOperations: Flow<Map<String, List<Keyframe>>> = _keyframeOperations.asFlow()
 
+    // Chroma key management
+    private val _chromaKeyPresets = MutableStateFlow<List<ChromaKeyPreset>>(emptyList())
+    val chromaKeyPresets: Flow<List<ChromaKeyPreset>> = _chromaKeyPresets.asFlow()
+    private val _activeChromaKey: MutableStateFlow<ChromaKeyPreset?> = MutableStateFlow(null)
+    val activeChromaKey: Flow<ChromaKeyPreset?> = _activeChromaKey.asFlow()
+
     // Filter management
     private val _filterManager = FilterManager(applicationContext)
     val filterPresets by lazy { _filterManager.defaultCatalog }
@@ -60,6 +66,12 @@ class VideoEditorViewModel(
     init {
         viewModelScope.launch {
             _project.value = Project()
+            // Initialize with default chroma key presets
+            _chromaKeyPresets.value = listOf(
+                ChromaKeyPreset(name = "Green Screen", color = 0xFF00FF, tolerance = 0.45f),
+                ChromaKeyPreset(name = "Blue Screen", color = 0xFFFF00, tolerance = 0.45f),
+                ChromaKeyPreset(name = "Red Screen", color = 0xFF0000, tolerance = 0.45f)
+            )
         }
     }
 
@@ -127,44 +139,30 @@ class VideoEditorViewModel(
         }
     }
 
-    // Filter: Download a preset
-    fun downloadFilter(presetId: String) {
+    // Chroma Key: Download presets
+    fun downloadChromaKeyPreset(presetId: String) {
         viewModelScope.launch {
             isDownloading.value = true
             downloadError.value = null
             downloadProgress.value = 0f
 
-            _filterManager.downloadFilter(filterPresets.find { it.id == presetId }!!
-            )
-
+            // In real app: download from online catalog
+            // For now, mark as downloaded
+            val preset = chromaKeyPresets.value.firstOrNull { it.id == presetId }!!
+            _chromaKeyPresets.value = _chromaKeyPresets.value.map { it.id == presetId -> it.copy(isDownloaded = true, downloadProgress = 1f) } + chromaKeyPresets.value.filter { it.id != presetId }
+            activeChromaKey.value = preset
             isDownloading.value = false
             downloadProgress.value = 1f
         }
     }
 
-    // Filter: Download all
-    fun downloadAllFilters() {
-        viewModelScope.launch {
-            isDownloading.value = true
-            _filterManager.downloadAllFilters()
-            isDownloading.value = false
-        }
-    }
-
-    // Filter: Get filter by ID (downloaded or bundled)
-    fun getFilter(presetId: String): FilterPreset? = _filterManager.getFilter(presetId)
-
-    // Filter: Apply filter to current clip
-    fun applyFilter(presetId: String) {
-        val filter = _filterManager.getFilter(presetId)!!
-        val currentProject = _project.value
-
-        // Find selected clip
-        val selectedClip = selectedClipId.value?.let { id ->
-            currentProject.tracks.flatMap { it.clips.filter { it.id == id } }.firstOrNull()
+    // Chroma Key: Apply to selected clip
+    fun applyChromaKey() {
+        val clip = selectedClipId.value?.let { id ->
+            project.tracks.flatMap { it.clips.filter { it.id == id } }.firstOrNull()
         }
 
-        if (selectedClip == null || selectedClip.videoPath == null) {
+        if (clip == null || clip.videoPath == null) {
             Toast.makeText(
                 applicationContext,
                 "Select a clip first",
@@ -173,57 +171,87 @@ class VideoEditorViewModel(
             return
         }
 
+        val key = activeChromaKey.value!!
         val outputDir = File(applicationContext.externalFilesDir(null))
         outputDir.mkdirs()
-        val outputFile = File(outputDir, "filtered_${selectedClip.id}.mp4")
+        val outputFile = File(outputDir, "chroma_keyed_${clip.id}.mp4")
 
-        val success = _filterManager.applyFilterToVideo(
-            selectedClip.videoPath,
-            outputFile.absolutePath,
-            filter
-        ) { progress ->
-            // Update export progress with filter progress
+        // Build FFmpeg chroma key filter
+        // filter_complex="[0:v]chromakey=color=0x${key.color.toString(16).substring(2).padStart(6, '0')}:tolerance=${key.tolerance}:softness=${key.softness}"
+        val colorHex = key.color.toString(16).substring(2).padStart(6, '0')
+        val filterString = "chromakey=0x$colorHex:tolerance=${key.tolerance}:softness=${key.softness}${if (key.inversion) ":invert=1" else ""}"
+
+        val command = "-i \"${clip.videoPath}\" -vf \"$filterString\" -c copy \"${outputFile.absolutePath}\""
+
+        FFmpegKit.run(command) { returnCode ->
+            if (returnCode == 0) {
+                // Chroma key applied successfully
+                // Add keyed clip to project
+                var newTracks = mutableListOf(project.tracks)
+                val firstTrack = newTracks[0]
+                val keyedClip = Clip(
+                    videoPath = outputFile.absolutePath,
+                    startTime = clip.startTime,
+                    endTime = clip.endTime,
+                    isSelected: true,
+                    chromaKey = key
+                )
+                firstTrack.clips.add(keyedClip)
+                newTracks[0] = firstTrack
+
+                _project.value = newTracks
+                _selectedClipId.value = keyedClip.id
+
+                Toast.makeText(
+                    applicationContext,
+                    "Chroma key applied successfully",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } else {
+                FFmpegKit.logLevel = FFmpegKitLogLevel.ERROR
+                val error = FFmpegKitConfig.getLastError
+                Toast.makeText(
+                    applicationContext,
+                    "Chroma key failed: $error",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
+    }
 
-        if (success) {
-            // Add filtered clip to project
-            var newTracks = mutableListOf(currentProject.tracks)
-            val firstTrack = newTracks[0]
-            val filteredClip = Clip(
-                videoPath = outputFile.absolutePath,
-                startTime = selectedClip.startTime,
-                endTime = selectedClip.endTime,
-                isSelected: true
-            )
-            firstTrack.clips.add(filteredClip)
-            newTracks[0] = firstTrack
-
+    // Project actions (continued)
+    fun addTrack(kind: Track.TrackKind) {
+        viewModelScope.launch {
+            val currentProject = _project.value
+            val newTracks = mutableListOf(currentProject.tracks)
+            newTracks.add(Track(kind = kind))
             _project.value = currentProject.copy(tracks = newTracks)
-            _selectedClipId.value = filteredClip.id
-
-            Toast.makeText(
-                applicationContext,
-                "Filter applied successfully",
-                Toast.LENGTH_SHORT
-            ).show()
-        } else {
-            Toast.makeText(
-                applicationContext,
-                "Failed to apply filter",
-                Toast.LENGTH_SHORT
-            ).show()
         }
     }
 
-    // Filter: Switch between Basic/Advanced mode
-    fun setMode(isAdvanced: Boolean) {
-        _mode.value = FilterManager.ModeState(isAdvanced = isAdvanced)
+    fun removeTrack(index: Int) {
+        viewModelScope.launch {
+            val currentProject = _project.value
+            val newTracks = mutableListOf(currentProject.tracks)
+            newTracks.removeAt(index)
+            _project.value = currentProject.copy(tracks = newTracks)
+        }
     }
 
-    // Filter: Get mode state
-    fun getMode(): FilterManager.ModeState = _mode.value
+    fun selectClip(trackIndex: Int, clipIndex: Int) {
+        viewModelScope.launch {
+            _selectedClipId.value = currentProject.value.tracks[trackIndex].clips[clipIndex].id
+            _uiState.value = _uiState.value.copy(
+                selectedTrackIndex = trackIndex,
+                selectedClipIndex = clipIndex
+            )
+        }
+    }
 
-    // Trim operations
+    fun deselectClip() {
+        _selectedClipId.value = null
+    }
+
     fun trimClipStart(clipId: String, newStart: Duration) {
         viewModelScope.launch {
             val currentProject = _project.value
@@ -365,7 +393,19 @@ class VideoEditorViewModel(
 
             val volumeFilter = firstClip.volume.coerceIn(0f, 2f) * 100
 
-            val command = "-ss $startTimestamp -i \"$inputFile\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${applicationContext.externalFilesDir(null)}/light-editor-output.mp4\""
+            // Build export command - if chroma key was applied, the video already has transparency
+            val outputDir = File(applicationContext.externalFilesDir(null))
+            outputDir.mkdirs()
+            val outputFile = File(outputDir, "light-editor-output.mp4")
+
+            // If active chroma key exists and video has been keyed, just copy
+            // Otherwise, regular export
+            val command = if (activeChromaKey.value != null && firstClip.chromaKey != null) {
+                // Video already keyed - just copy with volume
+                "-i \"$inputFile\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
+            } else {
+                "-ss $startTimestamp -i \"$inputFile\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
+            }
 
             FFmpegKit.run(command) { returnCode ->
                 if (returnCode == 0) {
@@ -376,7 +416,7 @@ class VideoEditorViewModel(
                     )
                     Toast.makeText(
                         applicationContext,
-                        "Export saved",
+                        "Export saved to ${outputFile.absolutePath}",
                         Toast.LENGTH_LONG
                     ).show()
                 } else {

@@ -15,5 +15,6 @@ data class Clip(
     var isReversed: Boolean = false,
     var volume: Float = 1.0f,
     val isAudioOnly: Boolean = false,
-    val keyframes: MutableList<Keyframe> = mutableListOf()
+    val keyframes: MutableList<Keyframe> = mutableListOf(),
+    val chromaKey: ChromaKeyPreset? = null
 )

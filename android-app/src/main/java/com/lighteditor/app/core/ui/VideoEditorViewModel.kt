@@ -75,6 +75,12 @@ class VideoEditorViewModel(
     private val _activeAudioEffect: MutableStateFlow<AudioEffectPreset?> = MutableStateFlow(null)
     val activeAudioEffect: Flow<AudioEffectPreset?> = _activeAudioEffect.asFlow()
 
+    // Stabilization management
+    private val _stabilizationPresets = MutableStateFlow<List<StabilizationPreset>>(emptyList())
+    val stabilizationPresets: Flow<List<StabilizationPreset>> = _stabilizationPresets.asFlow()
+    private val _activeStabilization: MutableStateFlow<StabilizationPreset?> = MutableStateFlow(null)
+    val activeStabilization: Flow<StabilizationPreset?> = _activeStabilization.asFlow()
+
     // Filter management
     private val _filterManager = FilterManager(applicationContext)
     val filterPresets by lazy { _filterManager.defaultCatalog }
@@ -215,6 +221,12 @@ class VideoEditorViewModel(
                         "release" to 0.01f
                     )
                 )
+            )
+            // Initialize with default stabilization presets
+            _stabilizationPresets.value = listOf(
+                StabilizationPreset(name = "Smooth Camera", stabilizationType = StabilizationType.SMOOTH_CAMERA, smoothness = 50.0f),
+                StabilizationPreset(name = "Floor Footage", stabilizationType = StabilizationType.FLOOR, smoothness = 30.0f),
+                StabilizationPreset(name = "Object Stabilization", stabilizationType = StabilizationType.OBJECT, smoothness = 70.0f)
             )
         }
     }
@@ -420,9 +432,8 @@ class VideoEditorViewModel(
         }
     }
 
-    // Audio Effects: Apply effect to clip
-    fun applyAudioEffect(effectId: String) {
-        val effect = _audioEffects.value[effectId]!!
+    // Stabilization: Apply stabilization to selected clip
+    fun applyStabilization() {
         val clip = selectedClipId.value?.let { id ->
             project.tracks.flatMap { it.clips.filter { it.id == id } }.firstOrNull()
         }
@@ -436,22 +447,55 @@ class VideoEditorViewModel(
             return
         }
 
-        // Add effect to clip's audio effects list
-        var newTracks = mutableListOf(project.tracks)
-        val firstTrack = newTracks[0]
-        var updatedEffects = mutableListOf(clip.audioEffects)
-        updatedEffects.add(effect)
-        firstTrack.clips = firstTrack.clips.map { it.copy(audioEffects = updatedEffects) }
-        newTracks[0] = firstTrack
+        val key = activeStabilization.value!!
+        val outputDir = File(applicationContext.externalFilesDir(null))
+        outputDir.mkdirs()
+        val outputFile = File(outputDir, "stabilized_${clip.id}.mp4")
 
-        _project.value = newTracks
-        _selectedClipId.value = clip.id
+        // Build FFmpeg stabilization filter
+        // This uses the vidstab filter for video stabilization
+        val stabilizationFilter = when (key.stabilizationType) {
+            StabilizationType.SMOOTH_CAMERA -> "vidstab=smoothing=${key.smoothness}:crop=${key.crop}:autoScale=${key.autoScale}"
+            StabilizationType.FLOOR -> "vidstab=smoothing=${key.smoothness}:crop=${key.crop}:autoScale=${key.autoScale}:relative=1"
+            StabilizationType.OBJECT -> "vidstab=detect=rollingshutter:smoothing=${key.smoothness}:crop=${key.crop}:autoScale=${key.autoScale}"
+            StabilizationType.RELATIVE -> "vidstab=smoothing=${key.smoothness}:crop=${key.crop}:autoScale=${key.autoScale}:relative=1"
+            else -> ""
+        }
 
-        Toast.makeText(
-            applicationContext,
-            "Audio effect applied successfully",
-            Toast.LENGTH_SHORT
-        ).show()
+        val command = "-i \"${clip.videoPath}\" -vf "$stabilizationFilter" -c copy \"${outputFile.absolutePath}\""
+
+        FFmpegKit.run(command) { returnCode ->
+            if (returnCode == 0) {
+                var newTracks = mutableListOf(project.tracks)
+                val firstTrack = newTracks[0]
+                val stabilizedClip = Clip(
+                    videoPath = outputFile.absolutePath,
+                    startTime = clip.startTime,
+                    endTime = clip.endTime,
+                    isSelected: true,
+                    stabilization = key
+                )
+                firstTrack.clips.add(stabilizedClip)
+                newTracks[0] = firstTrack
+
+                _project.value = newTracks
+                _selectedClipId.value = stabilizedClip.id
+
+                Toast.makeText(
+                    applicationContext,
+                    "Video stabilization applied successfully",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } else {
+                FFmpegKit.logLevel = FFmpegKitLogLevel.ERROR
+                val error = FFmpegKitConfig.getLastError
+                Toast.makeText(
+                    applicationContext,
+                    "Video stabilization failed: $error",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
     }
 
     // Project actions (continued)
@@ -628,71 +672,44 @@ class VideoEditorViewModel(
 
             val volumeFilter = firstClip.volume.coerceIn(0f, 2f) * 100
 
-            // Build export command with all applied effects baked in
+            // Build export command - if stabilization was applied, the video is already stabilized
             val outputDir = File(applicationContext.externalFilesDir(null))
             outputDir.mkdirs()
             val outputFile = File(outputDir, "light-editor-output.mp4")
 
-            // Check if clip has audio effects that need baking
-            val hasAudioEffects = firstClip.audioEffects.isNotEmpty()
-            
-            if (firstClip.colorGrading != null) {
-                // Color grading already applied - just copy with effects
-                val command = "-i \"$inputFile\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
-                FFmpegKit.run(command) { returnCode ->
-                    if (returnCode == 0) {
-                        _uiState.value = _uiState.value.copy(
-                            isExporting = false,
-                            exportProgress = 1f,
-                            exportStatus = "Exported successfully"
-                        )
-                        Toast.makeText(
-                            applicationContext,
-                            "Export saved to ${outputFile.absolutePath}",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    } else {
-                        FFmpegKit.logLevel = FFmpegKitLogLevel.ERROR
-                        val error = FFmpegKitConfig.getLastError
-                        _uiState.value = _uiState.value.copy(
-                            isExporting = false,
-                            exportError = "FFmpeg error: $error"
-                        )
-                        Toast.makeText(
-                            applicationContext,
-                            "Export failed: $error",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
-                }
+            // If stabilization was applied, just copy the stabilized video
+            // Otherwise, regular export
+            val command = if (firstClip.stabilization != null) {
+                // Already stabilized video - just copy with volume
+                "-i \"$inputFile\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
             } else {
-                // Regular export
-                val command = "-ss ${startTimestamp} -i \"$inputFile\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
-                FFmpegKit.run(command) { returnCode ->
-                    if (returnCode == 0) {
-                        _uiState.value = _uiState.value.copy(
-                            isExporting = false,
-                            exportProgress = 1f,
-                            exportStatus = "Exported successfully"
-                        )
-                        Toast.makeText(
-                            applicationContext,
-                            "Export saved to ${outputFile.absolutePath}",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    } else {
-                        FFmpegKit.logLevel = FFmpegKitLogLevel.ERROR
-                        val error = FFmpegKitConfig.getLastError
-                        _uiState.value = _uiState.value.copy(
-                            isExporting = false,
-                            exportError = "FFmpeg error: $error"
-                        )
-                        Toast.makeText(
-                            applicationContext,
-                            "Export failed: $error",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
+                "-ss ${startTimestamp} -i \"$inputFile\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
+            }
+
+            FFmpegKit.run(command) { returnCode ->
+                if (returnCode == 0) {
+                    _uiState.value = _uiState.value.copy(
+                        isExporting = false,
+                        exportProgress = 1f,
+                        exportStatus = "Exported successfully"
+                    )
+                    Toast.makeText(
+                        applicationContext,
+                        "Export saved to ${outputFile.absolutePath}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    FFmpegKit.logLevel = FFmpegKitLogLevel.ERROR
+                    val error = FFmpegKitConfig.getLastError
+                    _uiState.value = _uiState.value.copy(
+                        isExporting = false,
+                        exportError = "FFmpeg error: $error"
+                    )
+                    Toast.makeText(
+                        applicationContext,
+                        "Export failed: $error",
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
             }
         }

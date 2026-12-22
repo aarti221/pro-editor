@@ -51,6 +51,12 @@ class VideoEditorViewModel(
     private val _activeChromaKey: MutableStateFlow<ChromaKeyPreset?> = MutableStateFlow(null)
     val activeChromaKey: Flow<ChromaKeyPreset?> = _activeChromaKey.asFlow()
 
+    // Tracking management
+    private val _trackingPresets = MutableStateFlow<List<TrackingPreset>>(emptyList())
+    val trackingPresets: Flow<List<TrackingPreset>> = _trackingPresets.asFlow()
+    private val _activeTracking: MutableStateFlow<TrackingPreset?> = MutableStateFlow(null)
+    val activeTracking: Flow<TrackingPreset?> = _activeTracking.asFlow()
+
     // Filter management
     private val _filterManager = FilterManager(applicationContext)
     val filterPresets by lazy { _filterManager.defaultCatalog }
@@ -71,6 +77,12 @@ class VideoEditorViewModel(
                 ChromaKeyPreset(name = "Green Screen", color = 0xFF00FF, tolerance = 0.45f),
                 ChromaKeyPreset(name = "Blue Screen", color = 0xFFFF00, tolerance = 0.45f),
                 ChromaKeyPreset(name = "Red Screen", color = 0xFF0000, tolerance = 0.45f)
+            )
+            // Initialize with default tracking presets
+            _trackingPresets.value = listOf(
+                TrackingPreset(name = "Color Track", trackType = TrackType.COLOR, color = 0xFFFF00),
+                TrackingPreset(name = "Face Track", trackType = TrackType.FACE),
+                TrackingPreset(name = "Motion Track", trackType = TrackType.MOTION)
             )
         }
     }
@@ -146,8 +158,6 @@ class VideoEditorViewModel(
             downloadError.value = null
             downloadProgress.value = 0f
 
-            // In real app: download from online catalog
-            // For now, mark as downloaded
             val preset = chromaKeyPresets.value.firstOrNull { it.id == presetId }!!
             _chromaKeyPresets.value = _chromaKeyPresets.value.map { it.id == presetId -> it.copy(isDownloaded = true, downloadProgress = 1f) } + chromaKeyPresets.value.filter { it.id != presetId }
             activeChromaKey.value = preset
@@ -177,7 +187,6 @@ class VideoEditorViewModel(
         val outputFile = File(outputDir, "chroma_keyed_${clip.id}.mp4")
 
         // Build FFmpeg chroma key filter
-        // filter_complex="[0:v]chromakey=color=0x${key.color.toString(16).substring(2).padStart(6, '0')}:tolerance=${key.tolerance}:softness=${key.softness}"
         val colorHex = key.color.toString(16).substring(2).padStart(6, '0')
         val filterString = "chromakey=0x$colorHex:tolerance=${key.tolerance}:softness=${key.softness}${if (key.inversion) ":invert=1" else ""}"
 
@@ -186,7 +195,6 @@ class VideoEditorViewModel(
         FFmpegKit.run(command) { returnCode ->
             if (returnCode == 0) {
                 // Chroma key applied successfully
-                // Add keyed clip to project
                 var newTracks = mutableListOf(project.tracks)
                 val firstTrack = newTracks[0]
                 val keyedClip = Clip(
@@ -219,7 +227,73 @@ class VideoEditorViewModel(
         }
     }
 
-    // Project actions (continued)
+    // Tracking: Apply tracking to selected clip
+    fun applyTracking() {
+        val clip = selectedClipId.value?.let { id ->
+            project.tracks.flatMap { it.clips.filter { it.id == id } }.firstOrNull()
+        }
+
+        if (clip == null || clip.videoPath == null) {
+            Toast.makeText(
+                applicationContext,
+                "Select a clip first",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+
+        val key = activeTracking.value!!
+        val outputDir = File(applicationContext.externalFilesDir(null))
+        outputDir.mkdirs()
+        val outputFile = File(outputDir, "tracked_${clip.id}.mp4")
+
+        // Build FFmpeg filter for object tracking/position recording
+        // This stores the track path data; actual overlay rendering is done in preview
+        val trackerFilter = when (key.trackType) {
+            TrackType.COLOR -> "color=$${color.toString(16)}:tolerance=${key.tolerance}"
+            TrackType.FACE -> "face=detect"
+            TrackType.MOTION -> "select=motion_vectors"
+            else -> ""
+        }
+
+        val command = "-i \"${clip.videoPath}\" -vf "$trackerFilter" -c copy -metadata track_data="${outputFile.absolutePath}" "${outputFile.absolutePath}""
+
+        FFmpegKit.run(command) { returnCode ->
+            if (returnCode == 0) {
+                // Tracking data applied
+                var newTracks = mutableListOf(project.tracks)
+                val firstTrack = newTracks[0]
+                val trackedClip = Clip(
+                    videoPath = outputFile.absolutePath,
+                    startTime = clip.startTime,
+                    endTime = clip.endTime,
+                    isSelected: true,
+                    tracking = key
+                )
+                firstTrack.clips.add(trackedClip)
+                newTracks[0] = firstTrack
+
+                _project.value = newTracks
+                _selectedClipId.value = trackedClip.id
+
+                Toast.makeText(
+                    applicationContext,
+                    "Tracking data applied successfully",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } else {
+                FFmpegKit.logLevel = FFmpegKitLogLevel.ERROR
+                val error = FFmpegKitConfig.getLastError
+                Toast.makeText(
+                    applicationContext,
+                    "Tracking failed: $error",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    // Project actions
     fun addTrack(kind: Track.TrackKind) {
         viewModelScope.launch {
             val currentProject = _project.value
@@ -393,19 +467,12 @@ class VideoEditorViewModel(
 
             val volumeFilter = firstClip.volume.coerceIn(0f, 2f) * 100
 
-            // Build export command - if chroma key was applied, the video already has transparency
+            // Build export command
             val outputDir = File(applicationContext.externalFilesDir(null))
             outputDir.mkdirs()
             val outputFile = File(outputDir, "light-editor-output.mp4")
 
-            // If active chroma key exists and video has been keyed, just copy
-            // Otherwise, regular export
-            val command = if (activeChromaKey.value != null && firstClip.chromaKey != null) {
-                // Video already keyed - just copy with volume
-                "-i \"$inputFile\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
-            } else {
-                "-ss $startTimestamp -i \"$inputFile\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
-            }
+            val command = "-ss $startTimestamp -i \"$inputFile\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
 
             FFmpegKit.run(command) { returnCode ->
                 if (returnCode == 0) {

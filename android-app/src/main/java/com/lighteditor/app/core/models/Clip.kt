@@ -18,5 +18,6 @@ data class Clip(
     val keyframes: MutableList<Keyframe> = mutableListOf(),
     val chromaKey: ChromaKeyPreset? = null,
     val tracking: TrackingPreset? = null,
-    val speedCurve: SpeedCurve? = null
+    val speedCurve: SpeedCurve? = null,
+    val colorGrading: ColorGradingWheel? = null
 )

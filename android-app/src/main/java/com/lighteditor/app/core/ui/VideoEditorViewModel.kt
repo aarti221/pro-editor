@@ -63,6 +63,12 @@ class VideoEditorViewModel(
     private val _activeSpeedCurve: MutableStateFlow<SpeedCurve?> = MutableStateFlow(null)
     val activeSpeedCurve: Flow<SpeedCurve?> = _activeSpeedCurve.asFlow()
 
+    // Color grading management
+    private val _colorGradingWheels = MutableStateFlow<Map<String, ColorGradingWheel>>(emptyMap())
+    val colorGradingWheels: Flow<Map<String, ColorGradingWheel>> = _colorGradingWheels.asFlow()
+    private val _activeColorGrading: MutableStateFlow<ColorGradingWheel?> = MutableStateFlow(null)
+    val activeColorGrading: Flow<ColorGradingWheel?> = _activeColorGrading.asFlow()
+
     // Filter management
     private val _filterManager = FilterManager(applicationContext)
     val filterPresets by lazy { _filterManager.defaultCatalog }
@@ -114,6 +120,39 @@ class VideoEditorViewModel(
                         SpeedPoint(time = 0.5, value = 2.0f),
                         SpeedPoint(time = 1.0, value = 2.0f)
                     )
+                )
+            )
+            // Initialize with default color grading wheels
+            _colorGradingWheels.value = mapOf(
+                "shadows" to ColorGradingWheel(
+                    name = "Shadows",
+                    category = ColorGradingCategory.SHADOWS,
+                    shadows = 0.0f
+                ),
+                "midtones" to ColorGradingWheel(
+                    name = "Midtones",
+                    category = ColorGradingCategory.MIDTONES,
+                    midtones = 0.0f
+                ),
+                "highlights" to ColorGradingWheel(
+                    name = "Highlights",
+                    category = ColorGradingCategory.HIGHLIGHTS,
+                    highlights = 0.0f
+                ),
+                "saturation" to ColorGradingWheel(
+                    name = "Saturation",
+                    category = ColorGradingCategory.SATURATION,
+                    saturation = 0.0f
+                ),
+                "temperature" to ColorGradingWheel(
+                    name = "Temperature",
+                    category = ColorGradingCategory.TEMPERATURE,
+                    temperature = 0.0f
+                ),
+                "tint" to ColorGradingWheel(
+                    name = "Tint",
+                    category = ColorGradingCategory.TINT,
+                    tint = 0.0f
                 )
             )
         }
@@ -362,6 +401,88 @@ class VideoEditorViewModel(
         }
     }
 
+    // Color grading: Apply color grading wheel to selected clip
+    fun applyColorGrading() {
+        val clip = selectedClipId.value?.let { id ->
+            project.tracks.flatMap { it.clips.filter { it.id == id } }.firstOrNull()
+        }
+
+        if (clip == null || clip.videoPath == null) {
+            Toast.makeText(
+                applicationContext,
+                "Select a clip first",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+
+        val wheel = activeColorGrading.value!!
+        val outputDir = File(applicationContext.externalFilesDir(null))
+        outputDir.mkdirs()
+        val outputFile = File(outputDir, "graded_${clip.id}.mp4")
+
+        // Build FFmpeg color grading filter using colorbalance and saturate
+        // colorbalance=rs:gs:bs:rm:gm:bm where r/g/b are shadow/mid/highlight corrections
+        val rgb = wheel.shadows + wheel.midtones + wheel.highlights
+        
+        // Simplified color balance filter
+        val filterParts = mutableListOf<String>()
+        
+        if (wheel.shadows != 0.0f) {
+            filterParts.add("colorbalance=rs=:${wheel.shadows}:bm=")
+        }
+        if (wheel.midtones != 0.0f) {
+            filterParts.add("colorbalance=rs=:${wheel.midtones}:gm=")
+        }
+        if (wheel.highlights != 0.0f) {
+            filterParts.add("colorbalance=rs=:${wheel.highlights}:rm=")
+        }
+        if (wheel.saturation != 0.0f) {
+            filterParts.add("saturation=${1.0f + wheel.saturation}")
+        }
+        if (wheel.temperature != 0.0f) {
+            // Temperature is roughly +/- tint adjustment
+            filterParts.add("tint=${wheel.temperature * 0.5f}")
+        }
+
+        val filterString = filterParts.joinToString(":")
+        
+        val command = "-i \"${clip.videoPath}\" -vf "$filterString" -c copy \"${outputFile.absolutePath}\""
+
+        FFmpegKit.run(command) { returnCode ->
+            if (returnCode == 0) {
+                var newTracks = mutableListOf(project.tracks)
+                val firstTrack = newTracks[0]
+                val gradedClip = Clip(
+                    videoPath = outputFile.absolutePath,
+                    startTime = clip.startTime,
+                    endTime = clip.endTime,
+                    isSelected: true,
+                    colorGrading = wheel
+                )
+                firstTrack.clips.add(gradedClip)
+                newTracks[0] = firstTrack
+
+                _project.value = newTracks
+                _selectedClipId.value = gradedClip.id
+
+                Toast.makeText(
+                    applicationContext,
+                    "Color grading applied successfully",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } else {
+                FFmpegKit.logLevel = FFmpegKitLogLevel.ERROR
+                val error = FFmpegKitConfig.getLastError
+                Toast.makeText(
+                    applicationContext,
+                    "Color grading failed: $error",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
     // Project actions (continued)
     fun addTrack(kind: Track.TrackKind) {
         viewModelScope.launch {
@@ -536,15 +657,19 @@ class VideoEditorViewModel(
 
             val volumeFilter = firstClip.volume.coerceIn(0f, 2f) * 100
 
-            // Apply speed curve to the video using FFmpeg
-            // For speed changes, we use setpts filter with the speed mapping
-            val speedFilter = firstClip.speedCurve?.let { curve ->
-                // Build an fps/fps filter based on the speed curve
-                // This is simplified - real implementation would use a more complex filter
-                "setpts=N/(fr*${curve.points.last().value})"
-            } ?: "setpts"
+            // Build export command with color grading already applied to the clip
+            val outputDir = File(applicationContext.externalFilesDir(null))
+            outputDir.mkdirs()
+            val outputFile = File(outputDir, "light-editor-output.mp4")
 
-            val command = "-ss $startTimestamp -i \"$inputFile\" -vf \"$speedFilter\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${applicationContext.externalFilesDir(null)}/light-editor-output.mp4\""
+            // If color grading was applied, just copy the already-graded video
+            // Otherwise, regular export
+            val command = if (firstClip.colorGrading != null) {
+                // Already graded video - just copy with volume
+                "-i \"$inputFile\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
+            } else {
+                "-ss ${startTimestamp} -i \"$inputFile\" -t $duration -c copy -vol ${volumeFilter.roundToInt()} \"${outputFile.absolutePath}\""
+            }
 
             FFmpegKit.run(command) { returnCode ->
                 if (returnCode == 0) {
@@ -555,7 +680,7 @@ class VideoEditorViewModel(
                     )
                     Toast.makeText(
                         applicationContext,
-                        "Export saved to ${applicationContext.externalFilesDir(null)}/light-editor-output.mp4",
+                        "Export saved to ${outputFile.absolutePath}",
                         Toast.LENGTH_LONG
                     ).show()
                 } else {

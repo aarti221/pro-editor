@@ -8,14 +8,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.viewModelScope
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import android.content.Intent
-import android.net.Uri
-import androidx.activity.result.ActivityResultLauncher
-import androidx.activity.result.contract.ActivityResultContracts
-import android.widget.Toast
 import android.content.Context
-import androidx.core.content.ContextCompat
-import java.time.Duration
+import android.widget.Toast
+import com.github.arthenica.ffmpegkit.FFmpegKit
+import com.github.arthenica.ffmpegkit.FFmpegKitConfig
+import com.github.arthenica.ffmpegkit.FFmpegKitLogLevel
+import java.io.File
 
 class VideoEditorViewModel(
     private val importVideoLauncher: ActivityResultLauncher<Intent>
@@ -37,7 +35,7 @@ class VideoEditorViewModel(
     private val _importedUri = MutableStateFlow<Uri?>(null)
     val importedUri: Flow<Uri?> = _importedUri.asFlow()
 
-    // Trim operations
+    // Trim operations map: clipId -> (start, end)
     private val _trimOperations = MutableStateFlow<Map<String, Pair<Duration, Duration>>>()
     val trimOperations: Flow<Map<String, Pair<Duration, Duration>>> = _trimOperations.asFlow()
 
@@ -51,6 +49,7 @@ class VideoEditorViewModel(
         object INITIAL : UiState(),
         var isImporting: Boolean = false,
         var isExporting: Boolean = false,
+        var exportProgress: Float = 0f,
         var selectedTrackIndex: Int = -1,
         var selectedClipIndex: Int = -1,
         var showingAddTrackMenu: Boolean = false,
@@ -156,14 +155,14 @@ class VideoEditorViewModel(
             for (track in newTracks) {
                 for (i in 0 until track.clips.size) {
                     if (track.clips[i].id == clipId) {
-                        // Ensure new start doesn't exceed current end time
+                        // Ensure new start doesn't exceed current end time minus 1 second minimum
                         val currentEnd = track.clips[i].endTime
                         val effectiveStart = newStart.coerceIn(Duration.ZERO, currentEnd - java.time.Duration.ofSeconds(1))
 
                         track.clips[i] = track.clips[i].copy(startTime = effectiveStart)
-                        _trimOperations.value = _trimOperations.value + (
-                            clipId to Pair(effectiveStart, track.clips[i].endTime)
-                        )
+                        // Update trim operations map
+                        val currentOps = _trimOperations.value or emptyMap()
+                        _trimOperations.value = currentOps + (clipId to Pair(effectiveStart, track.clips[i].endTime))
                         break
                     }
                 }
@@ -182,12 +181,14 @@ class VideoEditorViewModel(
                 for (i in 0 until track.clips.size) {
                     if (track.clips[i].id == clipId) {
                         val currentStart = track.clips[i].startTime
-                        val effectiveEnd = newEnd.coerceIn(currentStart.plus(java.time.Duration.ofSeconds(1)), currentProject.tracks.flatMap { it.clips.map { it.endTime } }.max()!!)
+                        // Ensure new end is at least 1 second after start
+                        val effectiveEnd = newEnd.coerceIn(currentStart.plus(java.time.Duration.ofSeconds(1)), 
+                            _project.value.tracks.flatMap { it.clips.map { it.endTime } }.max()!!)
 
                         track.clips[i] = track.clips[i].copy(endTime = effectiveEnd)
-                        _trimOperations.value = _trimOperations.value + (
-                            clipId to Pair(track.clips[i].startTime, effectiveEnd)
-                        )
+                        // Update trim operations map
+                        val currentOps = _trimOperations.value or emptyMap()
+                        _trimOperations.value = currentOps + (clipId to Pair(track.clips[i].startTime, effectiveEnd))
                         break
                     }
                 }
@@ -197,39 +198,110 @@ class VideoEditorViewModel(
         }
     }
 
-    // Export
+    // Export project using FFmpegKit
     fun exportProject() {
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isExporting = true)
+            _uiState.value = _uiState.value.copy(isExporting = true, exportProgress = 0f)
 
-            // Collect trim operations for FFmpeg/Media3 processing
+            // Collect trim operations for video processing
             val ops = _trimOperations.value
+            val currentProject = _project.value
 
-            // TODO: Implement actual export using FFmpegKit or Media3 Transformer
-            // For now, simulate export progress
-            lifecycleScope.launch {
-                var progress = 0.0f
-                while (progress < 1.0 && isExporting) {
-                    progress += 0.1f
-                    _uiState.value = _uiState.value.copy(exportProgress = progress)
-                    delay(200)
-                }
-
-                if (isExporting) {
-                    _uiState.value = _uiState.value.copy(
-                        isExporting = false,
-                        exportProgress = 0f,
-                        exportStatus = "Exported successfully"
-                    )
-                }
+            // Find the first video track and its clips
+            val videoTrack = currentProject.tracks.firstOrNull { it.kind == Track.TrackKind.VIDEO }
+            if (videoTrack == null || videoTrack.clips.isEmpty()) {
+                _uiState.value = _uiState.value.copy(
+                    isExporting = false,
+                    exportError = "No video tracks found"
+                )
+                Toast.makeText(
+                    applicationContext!!,
+                    "No video tracks to export",
+                    Toast.LENGTH_LONG
+                ).show()
+                return
             }
 
-            Toast.makeText(
-                applicationContext!!,
-                "Export completed",
-                Toast.LENGTH_LONG
-            ).show()
+            val firstClip = videoTrack.clips[0]
+            val inputFile = firstClip.videoPath
+            if (inputFile == null || inputFile.isEmpty()) {
+                _uiState.value = _uiState.value.copy(
+                    isExporting = false,
+                    exportError = "No input video file specified"
+                )
+                Toast.makeText(
+                    applicationContext!!,
+                    "No input video file",
+                    Toast.LENGTH_LONG
+                ).show()
+                return
+            }
+
+            // Output file path
+            val outputDir = java.io.File(applicationContext!!.externalFilesDir(null))
+            outputDir.mkdirs()
+            val outputFile = java.io.File(outputDir, "light-editor-output.mp4")
+
+            // Build FFmpeg command based on trim operations
+            // For a single clip with trim: -ss (start) -to (end) -i input -c copy output
+            val startTime = ops[firstClip.id]?.first ?: java.time.Duration.ZERO
+            val endTime = ops[firstClip.id]?.second ?: firstClip.endTime
+
+            // Convert Duration to FFmpeg timestamp format
+            val startTimestamp = durationToFfmpegTimestamp(startTime)
+            val endTimestamp = durationToFfmpegTimestamp(endTime)
+
+            // FFmpeg command: trim the video
+            val command = "-ss $startTimestamp -i \"$inputFile\" -ss $endTimestamp -t ${calculateDuration(startTime, endTime)} -c copy \"${outputFile.absolutePath}\""
+
+            FFmpegKit.run(command) { returnCode ->
+                if (returnCode == 0) {
+                    // Export successful
+                    _uiState.value = _uiState.value.copy(
+                        isExporting = false,
+                        exportProgress = 1f,
+                        exportStatus = "Exported successfully"
+                    )
+                    Toast.makeText(
+                        applicationContext!!,
+                        "Export saved to ${outputFile.absolutePath}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    // Export failed
+                    FFmpegKit.logLevel = FFmpegKitLogLevel.ERROR
+                    val output = FFmpegKitConfig.getLastOutput
+                    val error = FFmpegKitConfig.getLastError
+                    _uiState.value = _uiState.value.copy(
+                        isExporting = false,
+                        exportError = "FFmpeg error: $error"
+                    )
+                    Toast.makeText(
+                        applicationContext!!,
+                        "Export failed: $error",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
         }
+    }
+
+    // Helper: convert Duration to FFmpeg timestamp
+    private fun durationToFfmpegTimestamp(duration: Duration): String {
+        val seconds = duration.inSeconds
+        val hours = seconds / 3600
+        val minutes = (seconds % 3600) / 60
+        val secs = seconds % 60
+        if (hours > 0) {
+            "$hours:$minutes%02d:$secs%02d".format(minutes, secs)
+        } else {
+            "$minutes:$secs%02d".format(minutes, secs)
+        }
+    }
+
+    // Helper: calculate duration between two timestamps
+    private fun calculateDuration(start: Duration, end: Duration): Long {
+        return (end - start).inSeconds
     }
 
     fun setExportError(error: String) {
